@@ -1,0 +1,16 @@
+@'
+node_modules/
+dist/
+build/
+.env
+.env.*
+!.env.example
+__pycache__/
+.venv/
+*.log
+coverage/
+playwright-report/
+test-results/
+*.pem
+*.key
+'@ | Set-Content .gitignore
