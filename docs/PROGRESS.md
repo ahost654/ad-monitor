@@ -94,4 +94,4 @@ If a session stops or restarts:
    - Start Worker: `cd backend && /usr/local/go/bin/go run ./cmd/worker`
    - Start Frontend: `export PATH="/home/karthik/.nvm/versions/node/v24.24.0/bin:$PATH" && cd frontend && npm run dev -- --host 127.0.0.1 --port 5173`
    - Local dev accounts: Admin `admin@example.com` / `AdminPass12345!`, Customer `customer@example.com` / `CustomerPass123!`
-4. To deploy to Ubuntu 24.04 LTS production: follow `docs/DEPLOYMENT.md`.
+4. To deploy to a fresh Ubuntu 24.04 LTS (or 22.04 LTS) server: follow `INSTALLATION.md` and run `sudo ./installer/install.sh`.

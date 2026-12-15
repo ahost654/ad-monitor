@@ -1,5 +1,7 @@
 # Linux Deployment Guide (Ubuntu 24.04 LTS)
 
+> For a complete fresh-server walkthrough, required/recommended version matrix, and one-command installation flags, see [INSTALLATION.md](../INSTALLATION.md).
+
 ## Prerequisites
 
 - Ubuntu 24.04 LTS (`linux/amd64`)

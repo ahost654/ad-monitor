@@ -924,7 +924,13 @@ func (h *Handler) wallets(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeData(w, map[string]any{"addresses": items, "sweep_enabled": false, "provider": h.cfg.WalletProvider})
+	counts := h.svc.WalletCounts(r.Context())
+	writeData(w, map[string]any{
+		"addresses":     items,
+		"counts":        counts,
+		"sweep_enabled": false,
+		"provider":      h.cfg.WalletProvider,
+	})
 }
 
 func (h *Handler) importWallets(w http.ResponseWriter, r *http.Request) {

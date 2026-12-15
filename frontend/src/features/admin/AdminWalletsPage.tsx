@@ -61,17 +61,29 @@ export default function AdminWalletsPage() {
       />
 
       <Card className="border-info/30 bg-info/5">
-        <CardContent className="flex items-start gap-3 p-4 text-xs">
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-info" aria-hidden="true" />
-          <div className="space-y-1">
-            <p className="font-medium text-foreground">
-              Wallet provider: <span className="uppercase">{data?.provider ?? 'mock'}</span> · Automatic fund sweep:{' '}
-              <strong>{data?.sweep_enabled ? 'Enabled' : 'Disabled'}</strong>
-            </p>
-            <p className="text-text-secondary">
-              Deposit addresses are watch-only public addresses. Production deployments require pre-imported watch-only TRON addresses (34 characters starting with T).
-            </p>
+        <CardContent className="flex flex-col gap-3 p-4 text-xs sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-info" aria-hidden="true" />
+            <div className="space-y-1">
+              <p className="font-medium text-foreground">
+                Wallet provider: <span className="uppercase">{data?.provider ?? 'mock'}</span> · Automatic fund sweep:{' '}
+                <strong>{data?.sweep_enabled ? 'Enabled' : 'Disabled'}</strong>
+              </p>
+              <p className="text-text-secondary">
+                Import public watch-only TRON addresses (Base58Check validated, starting with T). Never paste private keys or seed phrases.
+              </p>
+            </div>
           </div>
+          {data?.counts && (
+            <div className="flex shrink-0 items-center gap-3 font-medium tabular-nums">
+              <span className="rounded border border-border bg-card px-2.5 py-1 text-success">
+                {data.counts.available} available
+              </span>
+              <span className="rounded border border-border bg-card px-2.5 py-1 text-info">
+                {data.counts.assigned} assigned
+              </span>
+            </div>
+          )}
         </CardContent>
       </Card>
 

@@ -22,7 +22,6 @@ import {
 import { usePublicSettings } from '@/hooks/use-public-settings'
 import type { Invoice } from '@/types/api'
 
-const REQUIRED_CONFIRMATIONS = 19
 const OPEN_STATUSES = new Set(['pending', 'detected', 'confirming', 'underpaid'])
 
 const STATUS_LABELS: Record<string, string> = {
@@ -83,9 +82,10 @@ export default function CheckoutPage() {
   }
 
   const invoice = invoiceQuery.data
+  const requiredConfirmations = settings?.confirmation_policy ?? 19
   const maxConf = Math.max(0, ...(invoice.transactions ?? []).map((t) => t.confirmations))
   const isConfirmed = invoice.status === 'confirmed' || invoice.status === 'overpaid'
-  const confProgress = isConfirmed ? 100 : Math.min(100, Math.round((maxConf / REQUIRED_CONFIRMATIONS) * 100))
+  const confProgress = isConfirmed ? 100 : Math.min(100, Math.round((maxConf / requiredConfirmations) * 100))
   const remainingMicro = Math.max(0, invoice.amount_micro - invoice.received_micro)
 
   return (
@@ -195,7 +195,7 @@ export default function CheckoutPage() {
               <div className="flex items-center justify-between text-xs">
                 <span className="text-muted-foreground">Confirmation progress</span>
                 <span className="font-medium tabular-nums text-foreground">
-                  {isConfirmed ? `${REQUIRED_CONFIRMATIONS} / ${REQUIRED_CONFIRMATIONS}` : `${maxConf} / ${REQUIRED_CONFIRMATIONS}`} confirmations
+                  {isConfirmed ? `${requiredConfirmations} / ${requiredConfirmations}` : `${maxConf} / ${requiredConfirmations}`} confirmations
                 </span>
               </div>
               <Progress value={confProgress} aria-label="Blockchain confirmation progress" />

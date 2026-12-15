@@ -169,6 +169,7 @@ export interface PublicSettings {
   payment_network: string
   payment_provider: string
   token_symbol: string
+  confirmation_policy?: number
 }
 
 export interface BackgroundJob {
@@ -208,6 +209,11 @@ export interface WalletAddress {
 
 export interface WalletsResponse {
   addresses: WalletAddress[]
+  counts?: {
+    available: number
+    assigned: number
+    retired: number
+  }
   sweep_enabled: boolean
   provider: string
 }

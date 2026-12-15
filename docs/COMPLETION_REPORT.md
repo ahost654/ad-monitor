@@ -32,7 +32,7 @@ All unblocked roadmap phases (Phases 0–13) have been implemented, verified end
 ### Linux Deployment & Documentation
 - `deploy/nginx/ad-traffic-monitor.conf`, `deploy/systemd/atm-api.service`, `deploy/systemd/atm-worker.service`
 - `installer/install.sh`, `installer/upgrade.sh`, `scripts/build-release.sh`, `scripts/backup.sh`, `scripts/restore.sh`
-- `docs/API.md`, `docs/SECURITY.md`, `docs/PAYMENTS.md`, `docs/DEPLOYMENT.md`
+- `INSTALLATION.md`, `docs/API.md`, `docs/SECURITY.md`, `docs/PAYMENTS.md`, `docs/DEPLOYMENT.md`
 
 ---
 

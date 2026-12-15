@@ -259,12 +259,13 @@ func (s *Service) Maintenance(ctx context.Context) bool {
 // PublicSettings returns branding that is safe for the browser.
 func (s *Service) PublicSettings(ctx context.Context) map[string]any {
 	return map[string]any{
-		"app_name":          s.settingString(ctx, "app_name", "Ad Traffic Monitor"),
-		"support_email":     s.settingString(ctx, "support_email", "support@example.com"),
-		"maintenance_mode":  s.settingBool(ctx, "maintenance_mode"),
-		"payment_network":   s.cfg.PaymentNetwork,
-		"payment_provider":  providerLabel(s.cfg),
-		"token_symbol":      "USDT",
+		"app_name":            s.settingString(ctx, "app_name", "Ad Traffic Monitor"),
+		"support_email":       s.settingString(ctx, "support_email", "support@example.com"),
+		"maintenance_mode":    s.settingBool(ctx, "maintenance_mode"),
+		"payment_network":     s.cfg.PaymentNetwork,
+		"payment_provider":    providerLabel(s.cfg),
+		"token_symbol":        "USDT",
+		"confirmation_policy": s.cfg.Confirmations,
 	}
 }
 

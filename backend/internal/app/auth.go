@@ -28,6 +28,9 @@ func scanUser(row pgx.Row) (User, error) {
 
 // Register creates a pending customer and queues a verification email.
 func (s *Service) Register(ctx context.Context, email, password, name, ip string) (User, error) {
+	if err := s.allow(ctx, "register:ip:"+s.ipHash(ip), 10, time.Hour); err != nil {
+		return User{}, err
+	}
 	email = netpolicy.NormalizeEmail(email)
 	if err := netpolicy.ValidateEmail(email); err != nil {
 		return User{}, fail(422, "invalid_email", err.Error())

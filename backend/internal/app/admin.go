@@ -324,6 +324,24 @@ func (s *Service) WalletAddresses(ctx context.Context) ([]map[string]any, error)
 	return items, rows.Err()
 }
 
+// WalletCounts returns address counts grouped by status for the active payment network.
+func (s *Service) WalletCounts(ctx context.Context) map[string]int {
+	counts := map[string]int{"available": 0, "assigned": 0, "retired": 0}
+	rows, err := s.pool.Query(ctx, `SELECT status, count(*) FROM wallet_addresses WHERE network = $1 GROUP BY status`, s.cfg.PaymentNetwork)
+	if err != nil {
+		return counts
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var status string
+		var n int
+		if rows.Scan(&status, &n) == nil {
+			counts[status] = n
+		}
+	}
+	return counts
+}
+
 // ImportIPList validates and inserts block or allow entries.
 func (s *Service) ImportIPList(ctx context.Context, actor uuid.UUID, listType, raw string) (map[string]int, error) {
 	if listType != "block" && listType != "allow" {

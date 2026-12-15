@@ -592,12 +592,25 @@ func pauseExcess(ctx context.Context, tx pgx.Tx, userID uuid.UUID, limit *int32)
 	return nil
 }
 
-// ExpireInvoices closes unpaid invoices after their deadline.
+// ExpireInvoices closes unpaid invoices after their deadline and recycles
+// watch-only addresses that stayed unused 24h past expiration with zero transactions.
 func (s *Service) ExpireInvoices(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `
+	if _, err := s.pool.Exec(ctx, `
 		UPDATE payment_invoices
 		SET status = CASE WHEN received_micro > 0 THEN 'manual_review' ELSE 'expired' END, updated_at = now()
-		WHERE expires_at <= now() AND status IN ('pending', 'detected', 'confirming', 'underpaid')`)
+		WHERE expires_at <= now() AND status IN ('pending', 'detected', 'confirming', 'underpaid')`); err != nil {
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `
+		UPDATE wallet_addresses w
+		SET status = 'available', assigned_invoice_id = NULL
+		FROM payment_invoices inv
+		WHERE w.assigned_invoice_id = inv.id
+		  AND w.status = 'assigned'
+		  AND inv.status IN ('expired', 'cancelled')
+		  AND inv.received_micro = 0
+		  AND inv.expires_at < now() - interval '24 hours'
+		  AND NOT EXISTS (SELECT 1 FROM blockchain_transactions bt WHERE bt.invoice_id = inv.id)`)
 	return err
 }
 
