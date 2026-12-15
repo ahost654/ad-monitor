@@ -2,13 +2,13 @@
 
 ## Project Status
 
-Status: Ready for next enhancement pass (`installer/install.sh` interactive prompts + optional self-hosted Postfix SMTP `no-reply@domain`).
+Status: **Development Complete (`P12-SMTP-INTERACTIVE` completed & verified)**. Ready for fresh Ubuntu 24.04 LTS production deployment using `installer/install.sh`.
 
-Current phase: Phase 12 — Installer Enhancement (Self-hosted SMTP + Interactive Setup)
+Current phase: Phase 12 — Production Turnkey Installer & Verification (Complete)
 
-Current task ID: P12-SMTP-INTERACTIVE
+Current task ID: P12-SMTP-INTERACTIVE (Done)
 
-Latest verified Git checkpoint: `7ce681e` (pending new docs commit below)
+Latest verified Git checkpoint: pending commit below (`21a3215` parent)
 
 ## Completed Milestones (Commits)
 
@@ -19,28 +19,33 @@ Latest verified Git checkpoint: `7ce681e` (pending new docs commit below)
 - `e317f32` — `INSTALLATION.md`, turnkey `installer/install.sh`, registration rate limit, unused watch-only address recycling after 24h expiry, dynamic confirmation policy & wallet counts UI
 - `6f822d5` — `.env.production.example` and ACME webroot SSL provisioning in `installer/install.sh`
 - `7ce681e` — Boot auto-start for `postgresql`, `redis-server`, `nginx` (HTTP fallback + HTTPS), `atm-api`, `atm-worker`, and `certbot.timer`
+- `21a3215` — Recorded `P12-SMTP-INTERACTIVE` resume state and ADR-013 proposal
+- **Current pass (`P12-SMTP-INTERACTIVE`)**:
+  - Updated `installer/install.sh` with interactive wizard (`DOMAIN`, TLS, admin email/name/password, SMTP mode self vs external, TronGrid API key, optional treasury address, optional initial watch-only deposit addresses, UFW), `--smtp-mode self|external`, `--wallet-addresses`, `--non-interactive`, self-hosted Postfix + 2048-bit OpenDKIM (`no-reply@<domain>`, `127.0.0.1:25`), auto-generated DB/session/encryption secrets, `atm-admin import-wallets`, Certbot HTTP fallback, and final Links + DNS records output.
+  - Updated `backend/internal/app/auth.go` (`deliverEmail` / `sendSMTPMessage`) to support unauthenticated loopback Postfix (`127.0.0.1:25`), optional STARTTLS/465 TLS for external relays, RFC-compliant `Date` & `Message-ID` headers, and complete `last_error` recording across SMTP stages (`Mail`, `Rcpt`, `Data`, `Write`, `Close`).
+  - Added `backend/internal/app/email_test.go` (`TestSendSMTPMessageLoopbackWithoutAuth`, `TestSendSMTPMessageReturnsErrorOnRejectedData`).
+  - Added `import-wallets` CLI subcommand in `backend/cmd/admin/main.go` and nil-actor guard in `backend/internal/app/admin.go`.
+  - Updated `INSTALLATION.md`, `docs/ROADMAP.md`, and `docs/DECISIONS.md` (ADR-013 Accepted).
 
-## Exact Next Task (P12-SMTP-INTERACTIVE)
+## Verification Results (Latest Run)
 
-Enhance `installer/install.sh` and `INSTALLATION.md` so the operator never needs to manually edit server files after running `install.sh`:
-1. **Interactive prompts** (when flags are omitted and stdin is a TTY, while keeping CLI flags for non-interactive runs):
-   - Domain (`--domain`)
-   - TLS / Let's Encrypt (`--enable-tls`)
-   - Admin email, password, name (`--admin-email`, `--admin-password`, `--admin-name`)
-   - SMTP choice: **Self-hosted Postfix** (`no-reply@<domain>`) OR **External SMTP relay** (prompt host/port/user/pass/from)
-   - TronGrid API key (`--tron-api-key`) & optional watch-only `TREASURY_ADDRESS`
-   - Optional initial watch-only deposit addresses import
-   - Firewall (`--configure-firewall`)
-2. **Self-hosted SMTP (`postfix`) support in `install.sh`**:
-   - Note deliverability caveats (PTR/rDNS, SPF/DKIM/DMARC, port 25 outbound unblocked by VPS provider) in `INSTALLATION.md` and `install.sh` output.
-   - Install and configure `postfix` (`myhostname`, `mydomain`, `inet_interfaces = loopback-only`, `SMTP_HOST=127.0.0.1`, `SMTP_PORT=25`, `SMTP_FROM=no-reply@<domain>`, empty username/password — check `backend/internal/app/auth.go` `deliverEmail` works with `127.0.0.1:25` and empty `SMTPUsername`!).
-   - Verify `postfix.service` enabled on boot alongside `postgresql`, `redis-server`, `nginx`, `atm-api`, `atm-worker`.
-3. **Environment generation**:
-   - Auto-generate random `DB_PASS`, `SESSION_SECRET`, `ENCRYPTION_KEY`.
-   - Write `/etc/ad-traffic-monitor/env` (and symlink/copy or keep `$APP_DIR/.env` consistent if needed) with `DATABASE_URL`, `REDIS_URL`, `SMTP_*`, `TRON_API_KEY`, `APP_URL`, `CORS_ORIGINS`, `APP_ENV=production`.
-4. **Verify**: `bash -n installer/install.sh`, `go test ./...`, `npm run build`, update docs, and commit.
+- `bash -n installer/install.sh installer/upgrade.sh scripts/*.sh && ./installer/install.sh --help` — PASS (exit 0)
+- Backend (`cd backend && go vet ./... && go test -v -count=1 ./... && go build ./cmd/api ./cmd/worker ./cmd/admin`) — PASS (exit 0; all unit + 5 DB/Redis integration tests + 2 SMTP loopback unit tests passing; 0 failures, 0 skipped)
+- Frontend (`cd frontend && npm run typecheck && npm run lint && npm run test && npm run build`) — PASS (`tsc -b`, `oxlint` 0 warnings/0 errors across 66 files, `vitest run` 7/7 passed, `vite build` succeeded in 8.54s)
+
+## Known External Blockers (Operator Production Environment Only)
+
+- Target Ubuntu 24.04 LTS VPS host, public domain DNS (`A` record), Let's Encrypt certificate issuance on live public domain, outbound port `25/tcp` permission + `PTR` (rDNS) + SPF/DKIM/DMARC DNS records for self-hosted Postfix, live `TRON_API_KEY` (TronGrid), and public watch-only TRON (`T...`) deposit addresses.
+
+## Next Exact Action
+
+On your Ubuntu 24.04 LTS VPS, run:
+```bash
+sudo ./installer/install.sh
+```
+Follow the interactive prompts, then add the printed DNS records (`A`, SPF, DKIM `atm._domainkey`, DMARC, PTR) and sign in at `/login` to enable Admin TOTP 2FA and activate subscription plans.
 
 ## Local Development State
 
-- Local `.env` currently has `APP_ENV=production` placeholders (user edited line 3); for local dev testing run `cp .env.example .env`.
-- Docker containers (`postgres`, `redis`, `mailpit`) and Vite (`5173`) were running; `cmd/api` and `cmd/worker` need `APP_ENV=development` (`.env.example`) to run locally.
+- Local `.env` still holds `APP_ENV=production` placeholders from earlier user edits; for local dev testing run `cp .env.example .env`.
+- Do not mix Windows and Linux `node_modules` or binaries; run Linux tools inside WSL2 (`wsl.exe -d Ubuntu-24.04`).

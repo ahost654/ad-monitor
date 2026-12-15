@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"fmt"
 	"net"
@@ -508,49 +509,86 @@ func (s *Service) deliverEmail(ctx context.Context, id uuid.UUID, to, subject, b
 	if s.cfg.SMTPHost == "" {
 		return
 	}
-	addr := fmt.Sprintf("%s:%d", s.cfg.SMTPHost, s.cfg.SMTPPort)
+	err := sendSMTPMessage(ctx, s.cfg.SMTPHost, s.cfg.SMTPPort, s.cfg.SMTPUsername, s.cfg.SMTPPassword, s.cfg.SMTPFrom, to, subject, body)
+	if err != nil {
+		_, _ = s.pool.Exec(context.Background(), `UPDATE email_outbox SET last_error = $2 WHERE id = $1`, id, trim(err.Error(), 300))
+		return
+	}
+	_, _ = s.pool.Exec(context.Background(), `UPDATE email_outbox SET sent_at = now(), last_error = '' WHERE id = $1`, id)
+}
+
+func sendSMTPMessage(ctx context.Context, host string, port int, username, password, from, to, subject, body string) error {
+	addr := fmt.Sprintf("%s:%d", host, port)
+	domain := "localhost"
+	if at := strings.LastIndex(from, "@"); at >= 0 && at+1 < len(from) {
+		domain = strings.TrimSpace(strings.TrimSuffix(from[at+1:], ">"))
+	}
 	msg := strings.Join([]string{
-		"From: " + s.cfg.SMTPFrom,
+		"From: " + from,
 		"To: " + to,
 		"Subject: " + subject,
+		"Date: " + time.Now().UTC().Format(time.RFC1123Z),
+		fmt.Sprintf("Message-ID: <%s@%s>", uuid.NewString(), domain),
 		"MIME-Version: 1.0",
 		"Content-Type: text/plain; charset=UTF-8",
 		"",
 		body,
 	}, "\r\n")
+
 	dialer := net.Dialer{Timeout: 5 * time.Second}
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		_, _ = s.pool.Exec(context.Background(), `UPDATE email_outbox SET last_error = $2 WHERE id = $1`, id, trim(err.Error(), 300))
-		return
+	var conn net.Conn
+	var err error
+	if port == 465 {
+		tlsDialer := tls.Dialer{
+			NetDialer: &dialer,
+			Config:    &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12},
+		}
+		conn, err = tlsDialer.DialContext(ctx, "tcp", addr)
+	} else {
+		conn, err = dialer.DialContext(ctx, "tcp", addr)
 	}
-	client, err := smtp.NewClient(conn, s.cfg.SMTPHost)
 	if err != nil {
-		conn.Close()
-		return
+		return err
+	}
+	client, err := smtp.NewClient(conn, host)
+	if err != nil {
+		_ = conn.Close()
+		return err
 	}
 	defer client.Close()
-	if s.cfg.SMTPUsername != "" {
-		if err = client.Auth(smtp.PlainAuth("", s.cfg.SMTPUsername, s.cfg.SMTPPassword, s.cfg.SMTPHost)); err != nil {
-			_, _ = s.pool.Exec(context.Background(), `UPDATE email_outbox SET last_error = $2 WHERE id = $1`, id, trim(err.Error(), 300))
-			return
+
+	isLoopbackHost := host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "mailpit"
+	if port != 465 && !isLoopbackHost {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err = client.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
+				return err
+			}
 		}
 	}
-	if err = client.Mail(s.cfg.SMTPFrom); err != nil {
-		return
+	if username != "" {
+		if err = client.Auth(smtp.PlainAuth("", username, password, host)); err != nil {
+			return err
+		}
+	}
+	if err = client.Mail(from); err != nil {
+		return err
 	}
 	if err = client.Rcpt(to); err != nil {
-		return
+		return err
 	}
 	writer, err := client.Data()
 	if err != nil {
-		return
+		return err
 	}
 	if _, err = writer.Write([]byte(msg)); err != nil {
-		return
+		_ = writer.Close()
+		return err
 	}
-	_ = writer.Close()
-	_, _ = s.pool.Exec(context.Background(), `UPDATE email_outbox SET sent_at = now(), last_error = '' WHERE id = $1`, id)
+	if err = writer.Close(); err != nil {
+		return err
+	}
+	_ = client.Quit()
+	return nil
 }
 
 func (s *Service) ipHash(ip string) string {

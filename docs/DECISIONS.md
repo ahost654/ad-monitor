@@ -89,6 +89,6 @@ Global contract event polling (`/v1/contracts/{usdt}/events?limit=100`) cannot k
 
 ## ADR-013 — Self-hosted SMTP option in installer
 
-Status: Proposed (Pending implementation in P12-SMTP-INTERACTIVE)
+Status: Accepted
 
-`installer/install.sh` will support interactive prompting for all configuration values (domain, TLS, admin bootstrap, TronGrid key, SMTP mode) and an optional local Postfix send-only setup (`inet_interfaces = loopback-only`, `SMTP_HOST=127.0.0.1`, `SMTP_PORT=25`, `SMTP_FROM=no-reply@<domain>`). Operators choosing self-hosted SMTP require unblocked outbound TCP/25 on their VPS plus DNS SPF/DKIM/rDNS records for reliable inbox delivery; otherwise an external SMTP relay is recommended.
+`installer/install.sh` supports interactive prompting for all configuration values (domain, TLS, admin bootstrap, SMTP mode, TronGrid key, optional treasury address, optional watch-only TRON addresses, and UFW firewall) plus an optional local Postfix + OpenDKIM send-only setup (`inet_interfaces = loopback-only`, `SMTP_HOST=127.0.0.1`, `SMTP_PORT=25`, `SMTP_FROM=no-reply@<domain>`, 2048-bit `atm._domainkey.<domain>` DKIM signing). Operators choosing self-hosted SMTP require unblocked outbound TCP/25 on their VPS plus DNS A, SPF, DKIM, DMARC, and PTR/rDNS records printed at the end of `install.sh`; otherwise an external SMTP relay is supported on port 587/465.

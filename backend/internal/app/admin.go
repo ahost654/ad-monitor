@@ -300,7 +300,11 @@ func (s *Service) ImportAddresses(ctx context.Context, actor uuid.UUID, addresse
 		}
 		inserted += int(tag.RowsAffected())
 	}
-	_ = s.audit(ctx, s.pool, &actor, "wallet.import", "wallet", s.cfg.PaymentNetwork, "", map[string]any{"inserted": inserted})
+	var actorPtr *uuid.UUID
+	if actor != uuid.Nil {
+		actorPtr = &actor
+	}
+	_ = s.audit(ctx, s.pool, actorPtr, "wallet.import", "wallet", s.cfg.PaymentNetwork, "", map[string]any{"inserted": inserted})
 	return inserted, nil
 }
 
