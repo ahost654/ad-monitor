@@ -251,28 +251,19 @@ echo "==> Configuring Nginx..."
 NGINX_SITE="/etc/nginx/sites-available/ad-traffic-monitor.conf"
 SERVER_NAME="${DOMAIN:-_}"
 if [[ "$ENABLE_TLS" == "true" && -n "$DOMAIN" ]]; then
-  # Bootstrap HTTP site first so Certbot can complete HTTP-01 challenge cleanly
+  mkdir -p /var/www/certbot
+  # Serve ACME HTTP-01 challenge first, then issue certificate and switch to full hardened HTTPS config
   cat >"$NGINX_SITE" <<EOF
 server {
     listen 80;
     listen [::]:80;
     server_name ${DOMAIN};
-    root ${APP_DIR}/frontend/dist;
-    index index.html;
-    client_max_body_size 2m;
-    location /api/ {
-        proxy_pass http://127.0.0.1:8080;
-        proxy_http_version 1.1;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
-    }
-    location /health/ {
-        proxy_pass http://127.0.0.1:8080;
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
     }
     location / {
-        try_files \$uri \$uri/ /index.html;
+        return 200 'ACME ready';
+        add_header Content-Type text/plain;
     }
 }
 EOF
@@ -281,7 +272,10 @@ EOF
   nginx -t && systemctl reload nginx
 
   CERT_EMAIL="${ADMIN_EMAIL:-webmaster@${DOMAIN}}"
-  certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "$CERT_EMAIL" --redirect
+  certbot certonly --webroot -w /var/www/certbot -d "$DOMAIN" --non-interactive --agree-tos -m "$CERT_EMAIL"
+  sed "s/example\.com/${DOMAIN}/g" "$SRC_DIR/deploy/nginx/ad-traffic-monitor.conf" >"$NGINX_SITE"
+  nginx -t && systemctl reload nginx
+  systemctl enable --now certbot.timer >/dev/null 2>&1 || true
 else
   sed "s/example\.com/${SERVER_NAME}/g" "$SRC_DIR/deploy/nginx/ad-traffic-monitor.conf" >"$NGINX_SITE"
   ln -sf "$NGINX_SITE" /etc/nginx/sites-enabled/ad-traffic-monitor.conf
