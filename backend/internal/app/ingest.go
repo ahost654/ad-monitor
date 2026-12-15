@@ -1,0 +1,293 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"adtrafficmonitor/internal/billing"
+	"adtrafficmonitor/internal/netpolicy"
+	"adtrafficmonitor/internal/secret"
+)
+
+// Decision is the integration response. Destination routing does not vary by client identity.
+type Decision struct {
+	Redirect    bool   `json:"redirect"`
+	Destination string `json:"destination,omitempty"`
+	Reason      string `json:"reason"`
+}
+
+type ingestBody struct {
+	Type      string `json:"type"`
+	PageURL   string `json:"page_url"`
+	UserAgent string `json:"user_agent"`
+	Country   string `json:"country"`
+}
+
+// IngestEvent authenticates a customer integration and returns a transparent decision.
+func (s *Service) IngestEvent(ctx context.Context, key, timestamp, signature string, body []byte, ip string) (Decision, error) {
+	unix, err := strconv.ParseInt(timestamp, 10, 64)
+	if err != nil || math.Abs(float64(time.Now().Unix()-unix)) > 300 {
+		return Decision{Reason: "unauthorized"}, fail(401, "unauthorized", "Integration signature is invalid")
+	}
+	var campaignID uuid.UUID
+	var userID uuid.UUID
+	var enc, website, destination, campaignStatus, userStatus string
+	err = s.pool.QueryRow(ctx, `
+		SELECT c.id, c.user_id, cred.secret_encrypted, c.website_url, c.destination_url, c.status, u.status
+		FROM campaign_credentials cred
+		JOIN campaigns c ON c.id = cred.campaign_id
+		JOIN users u ON u.id = c.user_id
+		WHERE cred.key_id = $1`, key).Scan(&campaignID, &userID, &enc, &website, &destination, &campaignStatus, &userStatus)
+	if err != nil {
+		return Decision{Reason: "unauthorized"}, fail(401, "unauthorized", "Integration signature is invalid")
+	}
+	rawSecret, err := secret.Decrypt(s.cfg.EncryptionKey, enc)
+	if err != nil || !secret.VerifyHMAC(string(rawSecret), timestamp+"."+string(body), signature) {
+		return Decision{Reason: "unauthorized"}, fail(401, "unauthorized", "Integration signature is invalid")
+	}
+	limit := s.settingInt(ctx, "integration_rate_limit", 120)
+	if err := s.allow(ctx, "integration:"+campaignID.String(), limit, time.Minute); err != nil {
+		return Decision{Reason: "rate_limited"}, nil
+	}
+	var payload ingestBody
+	_ = json.Unmarshal(body, &payload)
+	if payload.PageURL != "" {
+		page, err := url.Parse(payload.PageURL)
+		site, siteErr := url.Parse(website)
+		if err != nil || siteErr != nil || !strings.EqualFold(page.Hostname(), site.Hostname()) {
+			return Decision{Reason: "origin"}, nil
+		}
+	}
+	var subStatus string
+	var subExpires time.Time
+	hasSub := s.pool.QueryRow(ctx, `
+		SELECT status, expires_at FROM subscriptions
+		WHERE user_id = $1 AND status IN ('active', 'suspended')
+		ORDER BY created_at DESC LIMIT 1`, userID).Scan(&subStatus, &subExpires) == nil
+	blocked := s.addressBlocked(ctx, ip)
+	redirect, reason := billing.DecideAccess(userStatus, campaignStatus, subStatus, subExpires, hasSub, blocked, time.Now().UTC())
+	device, browser := netpolicy.ClassifyUserAgent(payload.UserAgent)
+	country := strings.ToUpper(payload.Country)
+	if len(country) != 2 {
+		country = ""
+	}
+	kind := "visit"
+	if reason == "blocked" || reason == "rate_limited" {
+		kind = "blocked"
+	} else if redirect {
+		kind = "destination"
+	}
+	_, _ = s.pool.Exec(ctx, `
+		INSERT INTO traffic_events (campaign_id, kind, country, device, browser, ip_hash)
+		VALUES ($1, $2, $3, $4, $5, $6)`, campaignID, kind, country, device, browser, s.ipHash(ip))
+	decision := Decision{Redirect: redirect, Reason: reason}
+	if redirect {
+		decision.Destination = destination
+	}
+	return decision, nil
+}
+
+func (s *Service) addressBlocked(ctx context.Context, ip string) bool {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	var allowed bool
+	_ = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM ip_allowlist WHERE cidr >>= $1::inet)`, addr.String()).Scan(&allowed)
+	if allowed {
+		return false
+	}
+	var blocked bool
+	_ = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM ip_blocklist WHERE cidr >>= $1::inet)`, addr.String()).Scan(&blocked)
+	return blocked
+}
+
+// AggregateTraffic folds raw events into hourly, daily, and dimension stats.
+func (s *Service) AggregateTraffic(ctx context.Context) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			CREATE TEMP TABLE agg_batch ON COMMIT DROP AS
+			SELECT * FROM traffic_events WHERE aggregated = false ORDER BY id LIMIT 5000`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO campaign_hourly_stats (campaign_id, bucket, visits, destination_visits, blocked)
+			SELECT campaign_id, date_trunc('hour', occurred_at),
+			       count(*) FILTER (WHERE kind IN ('visit', 'destination') AND device <> 'bot'),
+			       count(*) FILTER (WHERE kind = 'destination' AND device <> 'bot'),
+			       count(*) FILTER (WHERE kind = 'blocked')
+			FROM agg_batch GROUP BY 1, 2
+			ON CONFLICT (campaign_id, bucket) DO UPDATE
+			SET visits = campaign_hourly_stats.visits + EXCLUDED.visits,
+			    destination_visits = campaign_hourly_stats.destination_visits + EXCLUDED.destination_visits,
+			    blocked = campaign_hourly_stats.blocked + EXCLUDED.blocked`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO campaign_daily_stats (campaign_id, bucket, visits, destination_visits, blocked)
+			SELECT campaign_id, occurred_at::date,
+			       count(*) FILTER (WHERE kind IN ('visit', 'destination') AND device <> 'bot'),
+			       count(*) FILTER (WHERE kind = 'destination' AND device <> 'bot'),
+			       count(*) FILTER (WHERE kind = 'blocked')
+			FROM agg_batch GROUP BY 1, 2
+			ON CONFLICT (campaign_id, bucket) DO UPDATE
+			SET visits = campaign_daily_stats.visits + EXCLUDED.visits,
+			    destination_visits = campaign_daily_stats.destination_visits + EXCLUDED.destination_visits,
+			    blocked = campaign_daily_stats.blocked + EXCLUDED.blocked`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO campaign_dimension_daily (campaign_id, bucket, dimension, value, visits)
+			SELECT campaign_id, occurred_at::date, dimension, value, count(*)
+			FROM (
+				SELECT campaign_id, occurred_at, 'country' AS dimension, country AS value FROM agg_batch WHERE country <> '' AND device <> 'bot' AND kind IN ('visit', 'destination')
+				UNION ALL
+				SELECT campaign_id, occurred_at, 'device', device FROM agg_batch WHERE device <> '' AND device <> 'bot' AND kind IN ('visit', 'destination')
+				UNION ALL
+				SELECT campaign_id, occurred_at, 'browser', browser FROM agg_batch WHERE browser <> '' AND device <> 'bot' AND kind IN ('visit', 'destination')
+			) dims
+			GROUP BY 1, 2, 3, 4
+			ON CONFLICT (campaign_id, bucket, dimension, value) DO UPDATE
+			SET visits = campaign_dimension_daily.visits + EXCLUDED.visits`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE traffic_events SET aggregated = true
+			WHERE id IN (SELECT id FROM agg_batch)`)
+		return err
+	})
+}
+
+// RetainTraffic deletes raw events after the configured retention window.
+func (s *Service) RetainTraffic(ctx context.Context) error {
+	days := s.settingInt(ctx, "retention_days", 30)
+	if days < 1 {
+		days = 30
+	}
+	_, err := s.pool.Exec(ctx, `
+		DELETE FROM traffic_events
+		WHERE aggregated = true AND occurred_at < now() - make_interval(days => $1)`, days)
+	return err
+}
+
+// CampaignStats returns aggregated series for an owned campaign.
+func (s *Service) CampaignStats(ctx context.Context, userID, id uuid.UUID, from, to time.Time) (map[string]any, error) {
+	if _, err := s.GetCampaign(ctx, userID, id); err != nil {
+		return nil, err
+	}
+	return s.statsFor(ctx, id, from, to)
+}
+
+func (s *Service) statsFor(ctx context.Context, id uuid.UUID, from, to time.Time) (map[string]any, error) {
+	if to.IsZero() {
+		to = time.Now().UTC()
+	}
+	if from.IsZero() {
+		from = to.AddDate(0, 0, -30)
+	}
+	var visits, destinations, blocked int64
+	_ = s.pool.QueryRow(ctx, `
+		SELECT COALESCE(SUM(visits),0), COALESCE(SUM(destination_visits),0), COALESCE(SUM(blocked),0)
+		FROM campaign_daily_stats WHERE campaign_id = $1 AND bucket >= $2::date AND bucket <= $3::date`, id, from, to).
+		Scan(&visits, &destinations, &blocked)
+	daily := s.series(ctx, `
+		SELECT bucket::text, visits, destination_visits FROM campaign_daily_stats
+		WHERE campaign_id = $1 AND bucket >= $2::date AND bucket <= $3::date ORDER BY bucket`, id, from, to)
+	hourly := s.series(ctx, `
+		SELECT to_char(bucket AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:00:00"Z"'), visits, destination_visits
+		FROM campaign_hourly_stats
+		WHERE campaign_id = $1 AND bucket >= $2 AND bucket <= $3 ORDER BY bucket`, id, from, to)
+	return map[string]any{
+		"visits": visits, "destination_visits": destinations, "blocked": blocked,
+		"daily": daily, "hourly": hourly,
+		"countries": s.dims(ctx, id, from, to, "country"),
+		"devices":   s.dims(ctx, id, from, to, "device"),
+		"browsers":  s.dims(ctx, id, from, to, "browser"),
+	}, nil
+}
+
+func (s *Service) series(ctx context.Context, query string, args ...any) []map[string]any {
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return []map[string]any{}
+	}
+	defer rows.Close()
+	items := []map[string]any{}
+	for rows.Next() {
+		var bucket string
+		var visits, destinations int64
+		if rows.Scan(&bucket, &visits, &destinations) == nil {
+			items = append(items, map[string]any{"bucket": bucket, "visits": visits, "destination_visits": destinations})
+		}
+	}
+	return items
+}
+
+func (s *Service) dims(ctx context.Context, id uuid.UUID, from, to time.Time, dimension string) []map[string]any {
+	rows, err := s.pool.Query(ctx, `
+		SELECT value, COALESCE(SUM(visits),0) FROM campaign_dimension_daily
+		WHERE campaign_id = $1 AND dimension = $2 AND bucket >= $3::date AND bucket <= $4::date
+		GROUP BY value ORDER BY 2 DESC LIMIT 12`, id, dimension, from, to)
+	if err != nil {
+		return []map[string]any{}
+	}
+	defer rows.Close()
+	items := []map[string]any{}
+	for rows.Next() {
+		var value string
+		var visits int64
+		if rows.Scan(&value, &visits) == nil {
+			items = append(items, map[string]any{"value": value, "visits": visits})
+		}
+	}
+	return items
+}
+
+// CustomerOverview summarizes the signed-in dashboard.
+func (s *Service) CustomerOverview(ctx context.Context, userID uuid.UUID) (map[string]any, error) {
+	sub, _ := s.CurrentSubscription(ctx, userID)
+	var total, active int
+	_ = s.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status <> 'deleted'), count(*) FILTER (WHERE status = 'active') FROM campaigns WHERE user_id = $1`, userID).Scan(&total, &active)
+	var visits int64
+	_ = s.pool.QueryRow(ctx, `
+		SELECT COALESCE(SUM(d.visits),0) FROM campaign_daily_stats d
+		JOIN campaigns c ON c.id = d.campaign_id WHERE c.user_id = $1`, userID).Scan(&visits)
+	campaigns, _ := s.ListCampaigns(ctx, userID)
+	if len(campaigns) > 5 {
+		campaigns = campaigns[:5]
+	}
+	announcements, _ := s.ListAnnouncements(ctx, false)
+	var capacity any
+	var remaining any
+	if sub != nil {
+		capacity = sub.CampaignLimit
+		if sub.CampaignLimit == nil {
+			remaining = nil
+		} else {
+			left := int(*sub.CampaignLimit) - total
+			if left < 0 {
+				left = 0
+			}
+			remaining = left
+		}
+	}
+	return map[string]any{
+		"subscription": sub,
+		"campaigns_total": total,
+		"campaigns_active": active,
+		"visits": visits,
+		"capacity": capacity,
+		"remaining": remaining,
+		"recent_campaigns": campaigns,
+		"announcements": announcements,
+	}, nil
+}

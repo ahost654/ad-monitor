@@ -1,0 +1,445 @@
+package app_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/pquerna/otp/totp"
+	"github.com/redis/go-redis/v9"
+
+	"adtrafficmonitor/internal/app"
+	"adtrafficmonitor/internal/config"
+	"adtrafficmonitor/internal/dbx"
+	"adtrafficmonitor/internal/httpapi"
+	"adtrafficmonitor/internal/payments"
+	"adtrafficmonitor/internal/secret"
+)
+
+func setupIntegration(t *testing.T) (*app.Service, http.Handler, *pgxpool.Pool, *redis.Client) {
+	t.Helper()
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		dbURL = "postgres://atm:atm@localhost:5432/atm_test?sslmode=disable"
+	}
+	redisURL := os.Getenv("TEST_REDIS_URL")
+	if redisURL == "" {
+		redisURL = "redis://localhost:6379/1"
+	}
+	t.Setenv("APP_ENV", "test")
+	t.Setenv("APP_URL", "http://localhost:5173")
+	t.Setenv("DATABASE_URL", dbURL)
+	t.Setenv("REDIS_URL", redisURL)
+	t.Setenv("SESSION_SECRET", "test-session-secret-change-me-32chars")
+	t.Setenv("ENCRYPTION_KEY", "ZGV2LW9ubHktZW5jcnlwdGlvbi1rZXktMzJieXRlcyE=")
+	t.Setenv("PAYMENT_PROVIDER", "mock")
+	t.Setenv("WALLET_PROVIDER", "mock")
+	t.Setenv("SMTP_HOST", "")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("config: %v", err)
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		t.Skipf("postgres unavailable: %v", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		t.Skipf("postgres ping failed: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	opts, err := redis.ParseURL(cfg.RedisURL)
+	if err != nil {
+		t.Fatalf("redis url: %v", err)
+	}
+	rdb := redis.NewClient(opts)
+	if err := rdb.Ping(ctx).Err(); err != nil {
+		rdb.Close()
+		t.Skipf("redis unavailable: %v", err)
+	}
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	if err := dbx.Migrate(cfg.DatabaseURL, "../../migrations"); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	resetTestState(t, ctx, pool, rdb)
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := app.New(cfg, pool, rdb, logger)
+	handler := httpapi.New(svc, cfg, logger)
+	return svc, handler, pool, rdb
+}
+
+func resetTestState(t *testing.T, ctx context.Context, pool *pgxpool.Pool, rdb *redis.Client) {
+	t.Helper()
+	if err := rdb.FlushDB(ctx).Err(); err != nil {
+		t.Fatalf("flush redis: %v", err)
+	}
+	_, err := pool.Exec(ctx, `
+		TRUNCATE TABLE
+			email_outbox, outbox_events, background_jobs, audit_logs, announcements,
+			list_imports, ip_allowlist, ip_blocklist, mock_chain_transfers,
+			blockchain_scan_checkpoints, payment_allocations, blockchain_transactions,
+			payment_invoices, wallet_addresses, campaign_dimension_daily,
+			campaign_daily_stats, campaign_hourly_stats, traffic_events,
+			campaign_credentials, campaigns, subscriptions,
+			password_reset_tokens, email_verification_tokens, sessions,
+			user_security_settings, users
+		RESTART IDENTITY CASCADE`)
+	if err != nil {
+		t.Fatalf("truncate: %v", err)
+	}
+	_, err = pool.Exec(ctx, `UPDATE plans SET enabled = false`)
+	if err != nil {
+		t.Fatalf("reset plans: %v", err)
+	}
+}
+
+func createVerifiedUser(t *testing.T, svc *app.Service, pool *pgxpool.Pool, email string) app.User {
+	t.Helper()
+	ctx := context.Background()
+	user, err := svc.Register(ctx, email, "StrongPass123!", "Test User", "198.51.100.10")
+	if err != nil {
+		t.Fatalf("register %s: %v", email, err)
+	}
+	var body string
+	err = pool.QueryRow(ctx, `SELECT body_text FROM email_outbox WHERE to_email = $1 ORDER BY created_at DESC LIMIT 1`, email).Scan(&body)
+	if err != nil {
+		t.Fatalf("outbox: %v", err)
+	}
+	idx := strings.Index(body, "token=")
+	if idx < 0 {
+		t.Fatalf("token missing in email body: %s", body)
+	}
+	rest := body[idx+len("token="):]
+	token := strings.Fields(rest)[0]
+	if err := svc.VerifyEmail(ctx, token); err != nil {
+		t.Fatalf("verify email: %v", err)
+	}
+	return user
+}
+
+func planIDByCode(t *testing.T, pool *pgxpool.Pool, code string) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	if err := pool.QueryRow(context.Background(), `SELECT id FROM plans WHERE code = $1`, code).Scan(&id); err != nil {
+		t.Fatalf("plan %s: %v", code, err)
+	}
+	return id
+}
+
+func TestIntegrationAuthTOTPAndTenantIsolation(t *testing.T) {
+	svc, handler, pool, _ := setupIntegration(t)
+	ctx := context.Background()
+
+	admin, err := svc.BootstrapAdmin(ctx, "admin@example.com", "AdminPass12345!", "Root Admin")
+	if err != nil {
+		t.Fatalf("bootstrap admin: %v", err)
+	}
+	if _, err := svc.BootstrapAdmin(ctx, "admin2@example.com", "AdminPass12345!", "Second"); err == nil {
+		t.Fatal("expected duplicate admin bootstrap to fail")
+	}
+
+	u1 := createVerifiedUser(t, svc, pool, "alice@example.com")
+	u2 := createVerifiedUser(t, svc, pool, "bob@example.com")
+
+	// Login and TOTP setup/confirm/login
+	sess1, err := svc.Login(ctx, "alice@example.com", "StrongPass123!", "", "TestAgent", "198.51.100.20")
+	if err != nil {
+		t.Fatalf("login alice: %v", err)
+	}
+	sec, _, err := svc.BeginTOTP(ctx, u1)
+	if err != nil {
+		t.Fatalf("begin totp: %v", err)
+	}
+	code, err := totp.GenerateCode(sec, time.Now())
+	if err != nil {
+		t.Fatalf("totp code: %v", err)
+	}
+	recovery, err := svc.ConfirmTOTP(ctx, u1, code)
+	if err != nil || len(recovery) != 8 {
+		t.Fatalf("confirm totp: %v %v", err, recovery)
+	}
+	if _, err := svc.Login(ctx, "alice@example.com", "StrongPass123!", "", "TestAgent", "198.51.100.20"); err == nil {
+		t.Fatal("expected login without totp code to fail")
+	}
+	if _, err := svc.Login(ctx, "alice@example.com", "StrongPass123!", recovery[0], "TestAgent", "198.51.100.20"); err != nil {
+		t.Fatalf("login with recovery code: %v", err)
+	}
+
+	// Grant subscription to Alice and verify Bob cannot access Alice's campaign
+	plan1 := planIDByCode(t, pool, "daily_10")
+	if err := svc.GrantSubscription(ctx, admin.ID, u1.ID, plan1); err != nil {
+		t.Fatalf("grant sub: %v", err)
+	}
+	camp, _, err := svc.CreateCampaign(ctx, u1.ID, "https://example.com", "https://dest.example.com")
+	if err != nil {
+		t.Fatalf("create campaign: %v", err)
+	}
+	if _, err := svc.GetCampaign(ctx, u2.ID, camp.ID); err == nil {
+		t.Fatal("expected cross-tenant campaign access to fail")
+	}
+
+	// Customer cannot access /admin/overview via HTTP
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/overview", nil)
+	req.AddCookie(&http.Cookie{Name: app.SessionCookie, Value: sess1.Token})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for customer on admin route, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// CSRF check on mutating endpoint
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/campaigns", bytes.NewBufferString(`{"website_url":"https://a.example","destination_url":"https://b.example"}`))
+	req2.AddCookie(&http.Cookie{Name: app.SessionCookie, Value: sess1.Token})
+	rec2 := httptest.NewRecorder()
+	handler.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 without CSRF token, got %d", rec2.Code)
+	}
+
+	// Valid CSRF succeeds
+	req3 := httptest.NewRequest(http.MethodPost, "/api/v1/campaigns", bytes.NewBufferString(`{"website_url":"https://a.example","destination_url":"https://b.example"}`))
+	req3.AddCookie(&http.Cookie{Name: app.SessionCookie, Value: sess1.Token})
+	req3.Header.Set("X-CSRF-Token", sess1.CSRF)
+	rec3 := httptest.NewRecorder()
+	handler.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusCreated {
+		t.Fatalf("expected 201 with valid CSRF, got %d: %s", rec3.Code, rec3.Body.String())
+	}
+}
+
+func TestIntegrationConcurrentCampaignQuotaAndUnlimited(t *testing.T) {
+	svc, _, pool, _ := setupIntegration(t)
+	ctx := context.Background()
+
+	admin, err := svc.BootstrapAdmin(ctx, "admin@example.com", "AdminPass12345!", "Admin")
+	if err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	u := createVerifiedUser(t, svc, pool, "quota@example.com")
+	plan1 := planIDByCode(t, pool, "daily_1")
+	if err := svc.GrantSubscription(ctx, admin.ID, u.ID, plan1); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	succeeded := 0
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			_, _, err := svc.CreateCampaign(ctx, u.ID, fmt.Sprintf("https://site-%d.example.com", idx), "https://dest.example.com")
+			if err == nil {
+				mu.Lock()
+				succeeded++
+				mu.Unlock()
+			}
+		}(i)
+	}
+	wg.Wait()
+	if succeeded != 1 {
+		t.Fatalf("expected exactly 1 campaign under concurrent quota=1, got %d", succeeded)
+	}
+
+	// Upgrade to unlimited and create more than 50 campaigns? Test creating 15 campaigns with NULL limit.
+	unlim := planIDByCode(t, pool, "monthly_unlimited")
+	if err := svc.GrantSubscription(ctx, admin.ID, u.ID, unlim); err != nil {
+		t.Fatalf("grant unlimited: %v", err)
+	}
+	for i := 0; i < 12; i++ {
+		if _, _, err := svc.CreateCampaign(ctx, u.ID, fmt.Sprintf("https://unlim-%d.example.com", i), "https://dest.example.com"); err != nil {
+			t.Fatalf("create under unlimited failed at %d: %v", i, err)
+		}
+	}
+}
+
+func TestIntegrationSubscriptionLifecycleAndPaymentReconciliation(t *testing.T) {
+	svc, _, pool, _ := setupIntegration(t)
+	ctx := context.Background()
+
+	admin, err := svc.BootstrapAdmin(ctx, "admin@example.com", "AdminPass12345!", "Admin")
+	if err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	u := createVerifiedUser(t, svc, pool, "payer@example.com")
+
+	plan10 := planIDByCode(t, pool, "daily_10")
+	// Disabled plan cannot be checked out
+	if _, err := svc.Checkout(ctx, u.ID, plan10); err == nil {
+		t.Fatal("expected disabled plan checkout to fail")
+	}
+	if err := svc.SetPlanEnabled(ctx, admin.ID, plan10, true); err != nil {
+		t.Fatalf("enable plan: %v", err)
+	}
+
+	inv, err := svc.Checkout(ctx, u.ID, plan10)
+	if err != nil {
+		t.Fatalf("checkout: %v", err)
+	}
+	// Idempotent checkout returns same open invoice
+	invAgain, err := svc.Checkout(ctx, u.ID, plan10)
+	if err != nil || invAgain.ID != inv.ID {
+		t.Fatalf("expected same open invoice, got %v vs %v (%v)", invAgain.ID, inv.ID, err)
+	}
+
+	// Simulate partial underpayment -> confirming -> exact payment -> duplicate event ignored
+	if _, err := svc.SimulatePayment(ctx, admin.ID, inv.ID, "underpaid"); err != nil {
+		t.Fatalf("simulate underpaid: %v", err)
+	}
+	got, err := svc.GetInvoice(ctx, u.ID, inv.ID)
+	if err != nil || got.Status != "underpaid" {
+		t.Fatalf("expected underpaid, got %s (%v)", got.Status, err)
+	}
+	// Apply remaining half + duplicate replay of the same tx_id
+	remaining := inv.AmountMicro - got.ReceivedMicro
+	tx := payments.Transfer{
+		Network:       inv.Network,
+		TxID:          "tx_final_1",
+		EventIndex:    0,
+		Contract:      inv.TokenContract,
+		To:            inv.DepositAddress,
+		AmountMicro:   remaining,
+		Success:       true,
+		Confirmations: 19,
+		BlockTime:     time.Now().UTC(),
+	}
+	if err := svc.ApplyTransfer(ctx, tx); err != nil {
+		t.Fatalf("apply transfer: %v", err)
+	}
+	if err := svc.ApplyTransfer(ctx, tx); err != nil {
+		t.Fatalf("replay transfer: %v", err)
+	}
+	got, err = svc.GetInvoice(ctx, u.ID, inv.ID)
+	if err != nil || got.Status != "confirmed" {
+		t.Fatalf("expected confirmed, got %s (%v)", got.Status, err)
+	}
+	sub, err := svc.CurrentSubscription(ctx, u.ID)
+	if err != nil || sub == nil || sub.Status != "active" || *sub.CampaignLimit != 10 {
+		t.Fatalf("expected active limit 10 subscription, got %+v (%v)", sub, err)
+	}
+
+	// Disabling plan does not cancel existing subscription
+	if err := svc.SetPlanEnabled(ctx, admin.ID, plan10, false); err != nil {
+		t.Fatalf("disable plan: %v", err)
+	}
+	sub, _ = svc.CurrentSubscription(ctx, u.ID)
+	if sub.Status != "active" {
+		t.Fatalf("expected active after plan disable, got %s", sub.Status)
+	}
+
+	// Create campaign, then expire subscription, verify campaign becomes expired, then renew restores it
+	camp, _, err := svc.CreateCampaign(ctx, u.ID, "https://shop.example.com", "https://offer.example.com")
+	if err != nil {
+		t.Fatalf("create campaign: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE subscriptions SET expires_at = now() - interval '1 minute' WHERE id = $1`, sub.ID); err != nil {
+		t.Fatalf("backdate expiry: %v", err)
+	}
+	if err := svc.ExpireSubscriptions(ctx); err != nil {
+		t.Fatalf("expire subs: %v", err)
+	}
+	cAfter, err := svc.GetCampaign(ctx, u.ID, camp.ID)
+	if err != nil || cAfter.Status != "expired" {
+		t.Fatalf("expected campaign expired, got %+v (%v)", cAfter, err)
+	}
+	if err := svc.GrantSubscription(ctx, admin.ID, u.ID, plan10); err != nil {
+		t.Fatalf("renew grant: %v", err)
+	}
+	cRestored, err := svc.GetCampaign(ctx, u.ID, camp.ID)
+	if err != nil || cRestored.Status != "active" {
+		t.Fatalf("expected campaign restored to active, got %+v (%v)", cRestored, err)
+	}
+}
+
+func TestIntegrationAnalyticsAndAbusePrevention(t *testing.T) {
+	svc, _, pool, _ := setupIntegration(t)
+	ctx := context.Background()
+
+	admin, err := svc.BootstrapAdmin(ctx, "admin@example.com", "AdminPass12345!", "Admin")
+	if err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	u := createVerifiedUser(t, svc, pool, "traffic@example.com")
+	plan10 := planIDByCode(t, pool, "daily_10")
+	if err := svc.GrantSubscription(ctx, admin.ID, u.ID, plan10); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+	camp, secretKey, err := svc.CreateCampaign(ctx, u.ID, "https://landing.example.com", "https://target.example.com")
+	if err != nil {
+		t.Fatalf("create campaign: %v", err)
+	}
+	inst, err := svc.IntegrationInstructions(ctx, u.ID, camp.ID)
+	if err != nil {
+		t.Fatalf("instructions: %v", err)
+	}
+	keyID := inst["key_id"].(string)
+
+	// Block 203.0.113.0/24, allow 203.0.113.5/32
+	res, err := svc.ImportIPList(ctx, admin.ID, "block", "203.0.113.0/24\n203.0.113.0/24\ninvalid-ip")
+	if err != nil || res["inserted"] != 1 || res["duplicates"] != 1 || res["invalid"] != 1 {
+		t.Fatalf("unexpected import result: %+v (%v)", res, err)
+	}
+	if _, err := svc.ImportIPList(ctx, admin.ID, "allow", "203.0.113.5"); err != nil {
+		t.Fatalf("allow import: %v", err)
+	}
+
+	sendEvent := func(ip, ua, country string) app.Decision {
+		body, _ := json.Marshal(map[string]string{
+			"type":       "visit",
+			"page_url":   "https://landing.example.com/promo",
+			"user_agent": ua,
+			"country":    country,
+		})
+		ts := fmt.Sprintf("%d", time.Now().Unix())
+		sig := secret.SignHMAC(secretKey, ts+"."+string(body))
+		dec, err := svc.IngestEvent(ctx, keyID, ts, sig, body, ip)
+		if err != nil {
+			t.Fatalf("ingest %s: %v", ip, err)
+		}
+		return dec
+	}
+
+	// Blocked IP
+	dBlocked := sendEvent("203.0.113.42", "Mozilla/5.0 Chrome/120.0", "US")
+	if dBlocked.Redirect || dBlocked.Reason != "blocked" {
+		t.Fatalf("expected blocked, got %+v", dBlocked)
+	}
+	// Allowlisted IP overrides blocklist
+	dAllowed := sendEvent("203.0.113.5", "Mozilla/5.0 Chrome/120.0", "US")
+	if !dAllowed.Redirect || dAllowed.Destination != "https://target.example.com" {
+		t.Fatalf("expected redirect for allowlisted IP, got %+v", dAllowed)
+	}
+	// Bot UA still gets transparent routing (ADR-009) and is excluded from human visit aggregates
+	dBot := sendEvent("198.51.100.77", "Googlebot/2.1", "DE")
+	if !dBot.Redirect || dBot.Destination != "https://target.example.com" {
+		t.Fatalf("expected transparent redirect for bot UA, got %+v", dBot)
+	}
+
+	if err := svc.AggregateTraffic(ctx); err != nil {
+		t.Fatalf("aggregate: %v", err)
+	}
+	stats, err := svc.CampaignStats(ctx, u.ID, camp.ID, time.Now().AddDate(0, 0, -1), time.Now().AddDate(0, 0, 1))
+	if err != nil {
+		t.Fatalf("stats: %v", err)
+	}
+	if stats["visits"].(int64) != 1 || stats["destination_visits"].(int64) != 1 || stats["blocked"].(int64) != 1 {
+		t.Fatalf("unexpected stats: %+v", stats)
+	}
+}

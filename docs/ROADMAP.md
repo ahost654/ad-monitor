@@ -30,21 +30,21 @@ Do not mark unfinished or untested work as complete.
 
 ## Phase 1 — Project Foundation
 
-- [ ] Initialize React TypeScript Vite frontend.
-- [ ] Initialize Go backend.
-- [ ] Configure Tailwind CSS.
-- [ ] Initialize shadcn/ui.
-- [ ] Install required frontend dependencies.
-- [ ] Configure linting and formatting.
-- [ ] Configure TypeScript strict mode.
-- [ ] Create Docker Compose development environment.
-- [ ] Configure PostgreSQL.
-- [ ] Configure Redis.
-- [ ] Implement configuration validation.
-- [ ] Implement database connectivity.
-- [ ] Implement database migrations.
-- [ ] Implement health endpoints.
-- [ ] Create initial automated tests.
+- [x] Initialize React TypeScript Vite frontend.
+- [x] Initialize Go backend.
+- [x] Configure Tailwind CSS.
+- [x] Initialize shadcn/ui.
+- [x] Install required frontend dependencies.
+- [x] Configure linting and formatting.
+- [x] Configure TypeScript strict mode.
+- [x] Create Docker Compose development environment.
+- [x] Configure PostgreSQL.
+- [x] Configure Redis.
+- [x] Implement configuration validation.
+- [x] Implement database connectivity.
+- [x] Implement database migrations.
+- [x] Implement health endpoints.
+- [x] Create initial automated tests.
 
 ## Phase 2 — Design System
 
@@ -91,8 +91,8 @@ Do not mark unfinished or untested work as complete.
 - [ ] Implement URL validation.
 - [ ] Implement integration credentials.
 - [ ] Implement credential rotation.
-- [ ] Implement permitted PHP integration.
-- [ ] Implement fail-safe integration behavior.
+- [x] Implement permitted PHP integration.
+- [x] Implement fail-safe integration behavior.
 - [ ] Build campaign listing page.
 - [ ] Build two-input campaign creation dialog.
 - [ ] Build campaign details page.
