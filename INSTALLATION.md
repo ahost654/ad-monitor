@@ -70,7 +70,12 @@ sudo ./installer/install.sh \
 4. Initializes PostgreSQL (`atm` role with a randomly generated password and `atm` database) and binds Redis to `127.0.0.1`.
 5. Generates `/etc/ad-traffic-monitor/env` with fresh cryptographic `SESSION_SECRET` and `ENCRYPTION_KEY`, `APP_ENV=production`, `PAYMENT_PROVIDER=tron`, and `WALLET_PROVIDER=watch`.
 6. Applies Goose database migrations (`atm-admin migrate`) and bootstraps the initial administrator.
-7. Configures Nginx, obtains Let's Encrypt HTTPS certificates (`--enable-tls`), schedules daily PostgreSQL backups at `02:15 UTC` (`/etc/cron.d/ad-traffic-monitor-backup`), configures UFW (`--configure-firewall`), and starts `atm-api` and `atm-worker` via systemd.
+7. Installs and enables all boot services via `systemd`:
+   - `postgresql.service` and `redis-server.service` (data & cache)
+   - `atm-api.service` and `atm-worker.service` (Go backend API & worker)
+   - `nginx.service` (serves the built frontend from `/opt/ad-traffic-monitor/frontend/dist`, proxies `/api/` and `/health/`, and terminates HTTPS)
+   - `certbot.timer` (auto-renews TLS certificates when `--enable-tls` is used)
+8. Schedules daily PostgreSQL backups at `02:15 UTC` (`/etc/cron.d/ad-traffic-monitor-backup`), configures UFW (`--configure-firewall`), and starts services.
 
 > If you omit `--smtp-host` or `--tron-api-key`, the installer prepares everything cleanly without starting `atm-api`/`atm-worker` until you add those values to `/etc/ad-traffic-monitor/env`.
 

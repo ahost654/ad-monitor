@@ -162,9 +162,10 @@ fi
 
 cp "$SRC_DIR/scripts/backup.sh" "$APP_DIR/scripts/backup.sh"
 cp "$SRC_DIR/scripts/restore.sh" "$APP_DIR/scripts/restore.sh"
-chmod 755 "$APP_DIR/bin/"* "$APP_DIR/scripts/"*.sh
+chmod 755 "$APP_DIR" "$APP_DIR/bin/"* "$APP_DIR/scripts/"*.sh
 chown -R root:atm "$APP_DIR"
-chmod 750 "$APP_DIR" "$BACKUP_DIR"
+chmod -R a+rX "$APP_DIR/frontend"
+chmod 750 "$BACKUP_DIR"
 
 # Database & environment setup
 if [[ ! -f "$ETC_DIR/env" ]]; then
@@ -242,12 +243,13 @@ if [[ -n "$ADMIN_EMAIL" && -n "$ADMIN_PASSWORD" ]]; then
   "$APP_DIR/bin/atm-admin" bootstrap --email "$ADMIN_EMAIL" --password "$ADMIN_PASSWORD" --name "$ADMIN_NAME" || true
 fi
 
-echo "==> Installing systemd units..."
+echo "==> Installing and enabling systemd services for boot..."
 cp "$SRC_DIR/deploy/systemd/atm-api.service" /etc/systemd/system/atm-api.service
 cp "$SRC_DIR/deploy/systemd/atm-worker.service" /etc/systemd/system/atm-worker.service
 systemctl daemon-reload
+systemctl enable atm-api atm-worker
 
-echo "==> Configuring Nginx..."
+echo "==> Configuring Nginx (frontend static service + API proxy)..."
 NGINX_SITE="/etc/nginx/sites-available/ad-traffic-monitor.conf"
 SERVER_NAME="${DOMAIN:-_}"
 if [[ "$ENABLE_TLS" == "true" && -n "$DOMAIN" ]]; then
@@ -269,6 +271,7 @@ server {
 EOF
   ln -sf "$NGINX_SITE" /etc/nginx/sites-enabled/ad-traffic-monitor.conf
   rm -f /etc/nginx/sites-enabled/default
+  systemctl enable --now nginx
   nginx -t && systemctl reload nginx
 
   CERT_EMAIL="${ADMIN_EMAIL:-webmaster@${DOMAIN}}"
@@ -276,15 +279,59 @@ EOF
   sed "s/example\.com/${DOMAIN}/g" "$SRC_DIR/deploy/nginx/ad-traffic-monitor.conf" >"$NGINX_SITE"
   nginx -t && systemctl reload nginx
   systemctl enable --now certbot.timer >/dev/null 2>&1 || true
-else
-  sed "s/example\.com/${SERVER_NAME}/g" "$SRC_DIR/deploy/nginx/ad-traffic-monitor.conf" >"$NGINX_SITE"
+elif [[ -n "$DOMAIN" && -f "/etc/letsencrypt/live/${DOMAIN}/fullchain.pem" ]]; then
+  sed "s/example\.com/${DOMAIN}/g" "$SRC_DIR/deploy/nginx/ad-traffic-monitor.conf" >"$NGINX_SITE"
   ln -sf "$NGINX_SITE" /etc/nginx/sites-enabled/ad-traffic-monitor.conf
   rm -f /etc/nginx/sites-enabled/default
-  if [[ -z "$DOMAIN" ]]; then
-    echo "Notice: Edit server_name and TLS certificate paths in $NGINX_SITE before running nginx -t."
-  else
-    nginx -t || true
-  fi
+  systemctl enable --now nginx
+  nginx -t && systemctl reload nginx
+else
+  # HTTP-only config when TLS is not yet provisioned (allows Nginx frontend service to boot cleanly)
+  cat >"$NGINX_SITE" <<EOF
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name ${SERVER_NAME};
+
+    root ${APP_DIR}/frontend/dist;
+    index index.html;
+    client_max_body_size 2m;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_read_timeout 30s;
+    }
+
+    location /health/ {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+    }
+
+    location /assets/ {
+        expires 30d;
+        add_header Cache-Control "public, immutable";
+        try_files \$uri =404;
+    }
+
+    location / {
+        try_files \$uri \$uri/ /index.html;
+    }
+}
+EOF
+  ln -sf "$NGINX_SITE" /etc/nginx/sites-enabled/ad-traffic-monitor.conf
+  rm -f /etc/nginx/sites-enabled/default
+  systemctl enable --now nginx
+  nginx -t && systemctl reload nginx
 fi
 
 # Daily automated database backup at 02:15 UTC

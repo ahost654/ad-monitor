@@ -1,7 +1,7 @@
 [Unit]
 Description=Ad Traffic Monitor API Service
 After=network-online.target postgresql.service redis-server.service
-Wants=network-online.target
+Wants=network-online.target postgresql.service redis-server.service
 
 [Service]
 Type=simple
