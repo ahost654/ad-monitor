@@ -14,19 +14,19 @@ Do not mark unfinished or untested work as complete.
 
 ## Phase 0 — Workspace Preparation
 
-- [ ] Inspect existing repository.
-- [ ] Read AGENTS.md.
-- [ ] Read DESIGN.md.
-- [ ] Read all project documentation.
-- [ ] Inspect installed Cursor skills.
-- [ ] Identify available MCP servers.
-- [ ] Check Node.js, Go, Git and Docker availability.
-- [ ] Initialize Git if necessary.
-- [ ] Create .gitignore.
-- [ ] Create README.md.
-- [ ] Create .env.example.
-- [ ] Create DECISIONS.md.
-- [ ] Initialize persistent progress tracking.
+- [x] Inspect existing repository.
+- [x] Read AGENTS.md.
+- [x] Read DESIGN.md.
+- [x] Read all project documentation.
+- [x] Inspect installed Cursor skills.
+- [x] Identify available MCP servers.
+- [x] Check Node.js, Go, Git and Docker availability.
+- [x] Initialize Git if necessary.
+- [x] Create .gitignore.
+- [x] Create README.md.
+- [x] Create .env.example.
+- [x] Create DECISIONS.md.
+- [x] Initialize persistent progress tracking.
 
 ## Phase 1 — Project Foundation
 

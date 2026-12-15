@@ -1,0 +1,82 @@
+# Architectural Decisions
+
+## ADR-001 — Cookie sessions
+
+Status: Accepted
+
+The API uses HttpOnly session cookies plus a readable CSRF cookie. The browser never stores access tokens in localStorage. Integration calls from customer websites use HMAC request signatures and do not use the session cookie.
+
+SameSite=Lax is the default. The Secure flag is required when `APP_ENV=production`.
+
+## ADR-002 — Monetary units
+
+Status: Accepted
+
+USDT amounts are stored as integers in micro-units (6 decimal places). One USDT is 1,000,000 units. Floating-point arithmetic is not used for balances, invoices, or allocations.
+
+## ADR-003 — Unlimited campaign capacity
+
+Status: Accepted
+
+`plans.campaign_limit` and the subscription snapshot are NULL when the plan is unlimited. Enforcement treats NULL as no numeric cap. A numeric limit is never substituted for unlimited.
+
+## ADR-004 — Plan changes
+
+Status: Accepted
+
+Invoice rows store an immutable snapshot of plan name, duration, campaign limit, and price.
+
+- Purchasing the same campaign limit extends `expires_at` by the purchased duration from the later of now and the current expiration.
+- A higher campaign limit, including a move to unlimited, applies immediately. Expiration extends the same way. The current limit is never lowered as a side effect.
+- A lower campaign limit is queued. Current entitlements stay in place until `expires_at`. The purchased duration starts at that timestamp.
+- Disabling a plan blocks new checkout. Existing subscriptions continue until they expire.
+- Renewal does not clear an administrator suspension on a campaign.
+- Expired subscriptions keep campaign rows and disable subscription-dependent routing and creation. A later activation restores campaigns that are not paused, deleted, or suspended.
+
+## ADR-005 — Payment providers
+
+Status: Accepted
+
+`BlockchainProvider` is the network boundary. Development and automated tests use the deterministic mock provider. The process refuses to start when `APP_ENV=production` and `PAYMENT_PROVIDER=mock`.
+
+The mock provider does not generate real private keys. Automatic treasury sweeps stay disabled.
+
+The only token contract accepted for TRON is the configured official USDT contract. The default is `TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t`. Customers cannot supply a contract address.
+
+## ADR-006 — Database access
+
+Status: Accepted
+
+PostgreSQL is accessed with pgx connection pools and parameterized SQL inside domain repositories. Goose owns schema migrations. sqlc remains compatible with this layout, but queries are maintained beside the repositories so the service can be built and tested without a generated query package.
+
+## ADR-007 — Credential storage
+
+Status: Accepted
+
+Campaign integration secrets and TOTP secrets are encrypted with AES-GCM before they are stored. The encryption key comes from `ENCRYPTION_KEY`. Secrets are not written to logs. Installation instructions for the owning customer are the only customer path that returns the current integration secret.
+
+## ADR-008 — Traffic privacy
+
+Status: Accepted
+
+Raw IP addresses are not stored. Events keep a daily hash, a coarse country code when the integration supplies one, and a coarse device and browser family parsed from the user agent. Dashboard queries read hourly, daily, and dimension aggregates.
+
+## ADR-009 — Routing transparency
+
+Status: Accepted
+
+The PHP integration asks the API whether the campaign is eligible. When it is eligible, the visitor is redirected to the configured destination for every client. Eligibility does not depend on user-agent lists, advertising-review detection, or cloaking. When the campaign, subscription, or API is unavailable, the customer's original page continues to render.
+
+IP blocklists, allowlists, and rate limits are security controls. They are not used to hide destinations from reviewers.
+
+## ADR-010 — Visual design priority
+
+Status: Accepted
+
+DESIGN.md overrides generic design-skill output. A skill search suggested glassmorphism, a blue and orange palette, and Plus Jakarta Sans. Those conflict with DESIGN.md, which requires the documented indigo tokens, Geist or Inter, subtle borders, and no glassmorphism. The interface follows DESIGN.md.
+
+## ADR-011 — Email delivery
+
+Status: Accepted
+
+Transactional email is written to `email_outbox` and then sent through SMTP. Local Docker Compose runs Mailpit. Tests can read the outbox when SMTP is unavailable. Verification and reset links are not logged.

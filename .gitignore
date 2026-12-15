@@ -1,16 +1,42 @@
-@'
+# Dependencies and build output
 node_modules/
 dist/
 build/
+coverage/
+*.tsbuildinfo
+
+# Environment and secrets
 .env
 .env.*
 !.env.example
-__pycache__/
-.venv/
-*.log
-coverage/
-playwright-report/
-test-results/
 *.pem
 *.key
-'@ | Set-Content .gitignore
+*.p12
+
+# Logs and test artifacts
+*.log
+playwright-report/
+test-results/
+blob-report/
+
+# Go
+backend/bin/
+backend/tmp/
+*.exe
+*.test
+vendor/
+
+# Python
+__pycache__/
+.venv/
+.pytest_cache/
+
+# Editor and OS
+.DS_Store
+Thumbs.db
+*.swp
+
+# Local data
+data/
+tmp/
+*.dump
