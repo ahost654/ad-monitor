@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "shadcn": {
+      "command": "/home/karthik/.nvm/versions/node/v24.24.0/bin/npx",
+      "args": ["-y", "shadcn@latest", "mcp"]
+    },
+    "context7": {
+      "command": "/home/karthik/.nvm/versions/node/v24.24.0/bin/npx",
+      "args": ["-y", "@upstash/context7-mcp"]
+    },
+    "playwright": {
+      "command": "/home/karthik/.nvm/versions/node/v24.24.0/bin/npx",
+      "args": ["-y", "@playwright/mcp@latest"]
+    }
+  }
+}

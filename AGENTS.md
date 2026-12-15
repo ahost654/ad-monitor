@@ -346,3 +346,46 @@ Do not voluntarily stop at arbitrary milestones.
 If a session ends unexpectedly, the next session must be able to recover from the repository state.
 
 The persistent documentation and Git checkpoints are the authoritative continuation mechanism.
+
+## Verified Development Environment
+
+### Host
+
+- Windows 11 x64
+- Cursor IDE
+- WSL2
+- Docker Desktop
+
+### Linux environment
+
+- Distribution: Ubuntu 24.04 LTS
+- Architecture: linux/amd64
+- Node.js: 24.24.0, managed by NVM
+- npm: 11.21.3
+- Go: 1.27.5
+- Python: 3.12
+- Docker Engine: 29.10.1
+- Docker Compose: 5.8.1
+- PHP: 8.4 through Docker
+
+### Project paths
+
+- Windows: D:\surat\ad-traffic-monitor
+- Linux: /mnt/d/surat/ad-traffic-monitor
+
+### Execution rules
+
+- Prefer native Linux development tools inside WSL2.
+- Do not mix Windows and Linux node_modules.
+- Do not accidentally use Windows Node.js or Go executables.
+- Use Docker Compose for PostgreSQL, Redis, Mailpit, PHP and other required development services.
+- Do not install PostgreSQL, Redis or Nginx globally unless specifically necessary.
+- Do not reinstall working dependencies.
+- Verify installed versions before introducing additional dependencies.
+- Use Linux-compatible scripts and deployment configurations.
+- Target Ubuntu 24.04 LTS for production deployment.
+- Use simulated payments during development.
+- Continue independent development when external production credentials are unavailable.
+- Maintain persistent progress documentation and Git checkpoints across agent sessions.
+
+The environment has been freshly installed and its core development tools have passed installation verification.
