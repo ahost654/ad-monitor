@@ -81,6 +81,8 @@ sudo ./installer/install.sh \
 
 ---
 
+- **No manual server edits required after `install.sh`**: Next milestone adds full interactive prompts and optional self-hosted Postfix (`no-reply@<domain>`) directly to `installer/install.sh`.
+
 ## 3. Post-Install Production Checklist (Mandatory Before Taking Real USDT Payments)
 
 1. **Sign in as Administrator** at `https://monitor.yourdomain.com/login` using your bootstrapped `--admin-email` and `--admin-password`.

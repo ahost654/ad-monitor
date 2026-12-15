@@ -86,3 +86,9 @@ Transactional email is written to `email_outbox` and then sent through SMTP. Loc
 Status: Accepted
 
 Global contract event polling (`/v1/contracts/{usdt}/events?limit=100`) cannot keep up with mainnet TRC20 USDT transfer volume without risking missed deposits. `ScanTron` instead queries `/v1/accounts/{deposit_address}/transactions/trc20` per open invoice (with pagination), verifies `token_info.address`, `decimals == 6`, and `type == Transfer`, and cross-checks `/wallet/gettransactioninfobyid` (`receipt.result == SUCCESS`) against `/wallet/getnowblock` for exact confirmation counts. All configured and imported TRON addresses undergo Base58Check (`0x41` + double-SHA256 checksum) validation.
+
+## ADR-013 — Self-hosted SMTP option in installer
+
+Status: Proposed (Pending implementation in P12-SMTP-INTERACTIVE)
+
+`installer/install.sh` will support interactive prompting for all configuration values (domain, TLS, admin bootstrap, TronGrid key, SMTP mode) and an optional local Postfix send-only setup (`inet_interfaces = loopback-only`, `SMTP_HOST=127.0.0.1`, `SMTP_PORT=25`, `SMTP_FROM=no-reply@<domain>`). Operators choosing self-hosted SMTP require unblocked outbound TCP/25 on their VPS plus DNS SPF/DKIM/rDNS records for reliable inbox delivery; otherwise an external SMTP relay is recommended.

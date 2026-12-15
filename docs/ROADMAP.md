@@ -240,6 +240,7 @@ Do not perform real blockchain transfers during development.
 - [x] Create Nginx configuration.
 - [x] Create systemd service definitions.
 - [x] Create Linux installation script.
+- [ ] Enhance `installer/install.sh` with full interactive prompts and optional self-hosted Postfix SMTP (`no-reply@domain`).
 - [x] Create upgrade script.
 - [x] Create backup script.
 - [x] Create restore script.
