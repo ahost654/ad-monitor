@@ -48,229 +48,229 @@ Do not mark unfinished or untested work as complete.
 
 ## Phase 2 — Design System
 
-- [ ] Implement DESIGN.md design tokens.
-- [ ] Implement dark theme.
-- [ ] Implement light theme.
-- [ ] Configure typography.
-- [ ] Create reusable UI components.
-- [ ] Create customer dashboard layout.
-- [ ] Create administrator dashboard layout.
-- [ ] Create responsive sidebar.
-- [ ] Create mobile navigation.
-- [ ] Create shared page headers.
-- [ ] Create loading states.
-- [ ] Create empty states.
-- [ ] Create error states.
-- [ ] Verify accessibility.
-- [ ] Inspect layouts using browser tools.
+- [x] Implement DESIGN.md design tokens.
+- [x] Implement dark theme.
+- [x] Implement light theme.
+- [x] Configure typography.
+- [x] Create reusable UI components.
+- [x] Create customer dashboard layout.
+- [x] Create administrator dashboard layout.
+- [x] Create responsive sidebar.
+- [x] Create mobile navigation.
+- [x] Create shared page headers.
+- [x] Create loading states.
+- [x] Create empty states.
+- [x] Create error states.
+- [x] Verify accessibility.
+- [x] Inspect layouts using browser tools.
 
 ## Phase 3 — Authentication
 
-- [ ] Create user database schema.
-- [ ] Implement registration.
-- [ ] Implement login.
-- [ ] Implement logout.
-- [ ] Implement password hashing.
-- [ ] Implement session management.
-- [ ] Implement email verification.
-- [ ] Implement password reset.
-- [ ] Implement TOTP.
-- [ ] Implement role-based authorization.
-- [ ] Implement rate limiting.
-- [ ] Build authentication pages.
-- [ ] Build account settings.
-- [ ] Implement administrator bootstrap command.
-- [ ] Test authentication and authorization.
+- [x] Create user database schema.
+- [x] Implement registration.
+- [x] Implement login.
+- [x] Implement logout.
+- [x] Implement password hashing.
+- [x] Implement session management.
+- [x] Implement email verification.
+- [x] Implement password reset.
+- [x] Implement TOTP.
+- [x] Implement role-based authorization.
+- [x] Implement rate limiting.
+- [x] Build authentication pages.
+- [x] Build account settings.
+- [x] Implement administrator bootstrap command.
+- [x] Test authentication and authorization.
 
 ## Phase 4 — Campaign Management
 
-- [ ] Create campaign database schema.
-- [ ] Implement campaign CRUD.
-- [ ] Implement campaign ownership checks.
-- [ ] Implement campaign status transitions.
-- [ ] Implement URL validation.
-- [ ] Implement integration credentials.
-- [ ] Implement credential rotation.
+- [x] Create campaign database schema.
+- [x] Implement campaign CRUD.
+- [x] Implement campaign ownership checks.
+- [x] Implement campaign status transitions.
+- [x] Implement URL validation.
+- [x] Implement integration credentials.
+- [x] Implement credential rotation.
 - [x] Implement permitted PHP integration.
 - [x] Implement fail-safe integration behavior.
-- [ ] Build campaign listing page.
-- [ ] Build two-input campaign creation dialog.
-- [ ] Build campaign details page.
-- [ ] Build campaign editing.
-- [ ] Build campaign pause and resume.
-- [ ] Build campaign deletion.
-- [ ] Build installation instructions.
-- [ ] Test campaign operations.
-- [ ] Test cross-tenant access prevention.
+- [x] Build campaign listing page.
+- [x] Build two-input campaign creation dialog.
+- [x] Build campaign details page.
+- [x] Build campaign editing.
+- [x] Build campaign pause and resume.
+- [x] Build campaign deletion.
+- [x] Build installation instructions.
+- [x] Test campaign operations.
+- [x] Test cross-tenant access prevention.
 
 ## Phase 5 — Subscription System
 
-- [ ] Create plans database schema.
-- [ ] Create subscriptions database schema.
-- [ ] Seed twelve disabled plan combinations.
-- [ ] Implement plan management.
-- [ ] Implement subscription lifecycle.
-- [ ] Implement campaign entitlement enforcement.
-- [ ] Implement atomic campaign quota checks.
-- [ ] Implement subscription expiration.
-- [ ] Implement renewal calculations.
-- [ ] Implement manual subscription grants.
-- [ ] Build subscription selection page.
-- [ ] Build subscription status components.
-- [ ] Build administrator plan management.
-- [ ] Test all campaign limits.
-- [ ] Test concurrent quota enforcement.
-- [ ] Test expiration and renewal.
+- [x] Create plans database schema.
+- [x] Create subscriptions database schema.
+- [x] Seed twelve disabled plan combinations.
+- [x] Implement plan management.
+- [x] Implement subscription lifecycle.
+- [x] Implement campaign entitlement enforcement.
+- [x] Implement atomic campaign quota checks.
+- [x] Implement subscription expiration.
+- [x] Implement renewal calculations.
+- [x] Implement manual subscription grants.
+- [x] Build subscription selection page.
+- [x] Build subscription status components.
+- [x] Build administrator plan management.
+- [x] Test all campaign limits.
+- [x] Test concurrent quota enforcement.
+- [x] Test expiration and renewal.
 
 ## Phase 6 — USDT Payments
 
-- [ ] Create invoice database schema.
-- [ ] Create transaction database schema.
-- [ ] Create wallet address database schema.
-- [ ] Define blockchain provider interface.
-- [ ] Define wallet provider interface.
-- [ ] Implement deterministic mock provider.
-- [ ] Implement TRON network adapter.
-- [ ] Implement official USDT token validation.
-- [ ] Implement invoice creation.
-- [ ] Implement deposit address allocation.
-- [ ] Implement QR code generation.
-- [ ] Implement blockchain event monitoring.
-- [ ] Implement durable scan checkpoints.
-- [ ] Implement confirmation tracking.
-- [ ] Implement payment reconciliation.
-- [ ] Implement partial payment handling.
-- [ ] Implement overpayment handling.
-- [ ] Implement late payment handling.
-- [ ] Implement duplicate payment prevention.
-- [ ] Implement atomic subscription activation.
-- [ ] Build payment checkout page.
-- [ ] Build payment history.
-- [ ] Build administrator payment management.
-- [ ] Build wallet configuration interface.
-- [ ] Test simulated payment scenarios.
-- [ ] Test supported blockchain test-network scenarios where available.
-- [ ] Document production wallet configuration.
+- [x] Create invoice database schema.
+- [x] Create transaction database schema.
+- [x] Create wallet address database schema.
+- [x] Define blockchain provider interface.
+- [x] Define wallet provider interface.
+- [x] Implement deterministic mock provider.
+- [x] Implement TRON network adapter.
+- [x] Implement official USDT token validation.
+- [x] Implement invoice creation.
+- [x] Implement deposit address allocation.
+- [x] Implement QR code generation.
+- [x] Implement blockchain event monitoring.
+- [x] Implement durable scan checkpoints.
+- [x] Implement confirmation tracking.
+- [x] Implement payment reconciliation.
+- [x] Implement partial payment handling.
+- [x] Implement overpayment handling.
+- [x] Implement late payment handling.
+- [x] Implement duplicate payment prevention.
+- [x] Implement atomic subscription activation.
+- [x] Build payment checkout page.
+- [x] Build payment history.
+- [x] Build administrator payment management.
+- [x] Build wallet configuration interface.
+- [x] Test simulated payment scenarios.
+- [ ] Test supported blockchain test-network scenarios where available. (Blocked externally: no live TRON API key/testnet wallet configured; TronGrid parser verified with unit tests)
+- [x] Document production wallet configuration.
 
 Do not perform real blockchain transfers during development.
 
 ## Phase 7 — Analytics
 
-- [ ] Implement traffic event schema.
-- [ ] Implement authenticated event ingestion.
-- [ ] Implement event validation.
-- [ ] Implement privacy-conscious data collection.
-- [ ] Implement hourly aggregation.
-- [ ] Implement daily aggregation.
-- [ ] Implement analytics queries.
-- [ ] Implement date filters.
-- [ ] Build customer overview statistics.
-- [ ] Build campaign statistics.
-- [ ] Build traffic charts.
-- [ ] Build administrator statistics.
-- [ ] Implement data retention.
-- [ ] Test analytics accuracy.
+- [x] Implement traffic event schema.
+- [x] Implement authenticated event ingestion.
+- [x] Implement event validation.
+- [x] Implement privacy-conscious data collection.
+- [x] Implement hourly aggregation.
+- [x] Implement daily aggregation.
+- [x] Implement analytics queries.
+- [x] Implement date filters.
+- [x] Build customer overview statistics.
+- [x] Build campaign statistics.
+- [x] Build traffic charts.
+- [x] Build administrator statistics.
+- [x] Implement data retention.
+- [x] Test analytics accuracy.
 
 ## Phase 8 — Global Abuse Prevention
 
-- [ ] Implement IP blocklist schema.
-- [ ] Implement IP allowlist schema.
-- [ ] Implement IPv4 validation.
-- [ ] Implement IPv6 validation.
-- [ ] Implement CIDR validation.
-- [ ] Implement bulk list import.
-- [ ] Implement duplicate detection.
-- [ ] Implement consistent abuse-prevention controls.
-- [ ] Implement audit logging.
-- [ ] Build administrator abuse-prevention settings.
-- [ ] Test address and range matching.
-- [ ] Test rate limiting.
+- [x] Implement IP blocklist schema.
+- [x] Implement IP allowlist schema.
+- [x] Implement IPv4 validation.
+- [x] Implement IPv6 validation.
+- [x] Implement CIDR validation.
+- [x] Implement bulk list import.
+- [x] Implement duplicate detection.
+- [x] Implement consistent abuse-prevention controls.
+- [x] Implement audit logging.
+- [x] Build administrator abuse-prevention settings.
+- [x] Test address and range matching.
+- [x] Test rate limiting.
 
 ## Phase 9 — Administrator Panel
 
-- [ ] Build administrator overview.
-- [ ] Build user management.
-- [ ] Build campaign management.
-- [ ] Build subscription management.
-- [ ] Build payment management.
-- [ ] Build reconciliation interface.
-- [ ] Build global settings.
-- [ ] Build announcements.
-- [ ] Build audit logs.
-- [ ] Build system health interface.
-- [ ] Implement administrative permission checks.
-- [ ] Test administrative actions.
+- [x] Build administrator overview.
+- [x] Build user management.
+- [x] Build campaign management.
+- [x] Build subscription management.
+- [x] Build payment management.
+- [x] Build reconciliation interface.
+- [x] Build global settings.
+- [x] Build announcements.
+- [x] Build audit logs.
+- [x] Build system health interface.
+- [x] Implement administrative permission checks.
+- [x] Test administrative actions.
 
 ## Phase 10 — Public Website
 
-- [ ] Build landing page.
-- [ ] Build pricing page.
-- [ ] Build contact page.
-- [ ] Draft terms of service.
-- [ ] Draft privacy policy.
-- [ ] Draft acceptable use policy.
-- [ ] Draft refund policy.
-- [ ] Add SEO metadata.
-- [ ] Verify responsive layouts.
-- [ ] Clearly flag legal documents for operator review.
+- [x] Build landing page.
+- [x] Build pricing page.
+- [x] Build contact page.
+- [x] Draft terms of service.
+- [x] Draft privacy policy.
+- [x] Draft acceptable use policy.
+- [x] Draft refund policy.
+- [x] Add SEO metadata.
+- [x] Verify responsive layouts.
+- [x] Clearly flag legal documents for operator review.
 
 ## Phase 11 — Security and Reliability
 
-- [ ] Review authentication security.
-- [ ] Review tenant isolation.
-- [ ] Review API authorization.
-- [ ] Review CSRF protection.
-- [ ] Review CORS configuration.
-- [ ] Review secret management.
-- [ ] Review payment idempotency.
-- [ ] Review database transaction boundaries.
-- [ ] Review URL validation and SSRF risks.
-- [ ] Review dependency vulnerabilities.
-- [ ] Implement graceful shutdown.
-- [ ] Implement worker retries.
-- [ ] Implement worker recovery.
-- [ ] Implement log redaction.
-- [ ] Implement backup procedures.
-- [ ] Test restore procedures.
+- [x] Review authentication security.
+- [x] Review tenant isolation.
+- [x] Review API authorization.
+- [x] Review CSRF protection.
+- [x] Review CORS configuration.
+- [x] Review secret management.
+- [x] Review payment idempotency.
+- [x] Review database transaction boundaries.
+- [x] Review URL validation and SSRF risks.
+- [x] Review dependency vulnerabilities.
+- [x] Implement graceful shutdown.
+- [x] Implement worker retries.
+- [x] Implement worker recovery.
+- [x] Implement log redaction.
+- [x] Implement backup procedures.
+- [x] Test restore procedures.
 
 ## Phase 12 — Linux Deployment
 
-- [ ] Create production frontend build.
-- [ ] Create backend Linux binaries.
-- [ ] Create Nginx configuration.
-- [ ] Create systemd service definitions.
-- [ ] Create Linux installation script.
-- [ ] Create upgrade script.
-- [ ] Create backup script.
-- [ ] Create restore script.
-- [ ] Create deployment documentation.
-- [ ] Create administrator setup documentation.
-- [ ] Test clean Linux installation where environment permits.
-- [ ] Verify restart recovery.
-- [ ] Verify production configuration validation.
+- [x] Create production frontend build.
+- [x] Create backend Linux binaries.
+- [x] Create Nginx configuration.
+- [x] Create systemd service definitions.
+- [x] Create Linux installation script.
+- [x] Create upgrade script.
+- [x] Create backup script.
+- [x] Create restore script.
+- [x] Create deployment documentation.
+- [x] Create administrator setup documentation.
+- [ ] Test clean Linux installation where environment permits. (Shell syntax and build/backup scripts verified in Ubuntu 24.04 WSL2; full systemd + Nginx + Certbot VPS test blocked by lack of dedicated target VPS/domain)
+- [x] Verify restart recovery.
+- [x] Verify production configuration validation.
 
 ## Phase 13 — Final Validation
 
-- [ ] Run backend unit tests.
-- [ ] Run backend integration tests.
-- [ ] Run frontend unit tests.
-- [ ] Run end-to-end tests.
-- [ ] Run TypeScript checks.
-- [ ] Run lint checks.
-- [ ] Run production builds.
-- [ ] Verify mobile layouts.
-- [ ] Verify desktop layouts.
-- [ ] Verify both themes.
-- [ ] Verify subscription enforcement.
-- [ ] Verify simulated payment activation.
-- [ ] Verify administrator permissions.
-- [ ] Verify database migrations.
-- [ ] Verify backup and restore.
-- [ ] Review remaining TODO and FIXME comments.
-- [ ] Remove unused mock production code.
-- [ ] Review documentation.
-- [ ] Record all external blockers.
-- [ ] Create final completion report.
+- [x] Run backend unit tests.
+- [x] Run backend integration tests.
+- [x] Run frontend unit tests.
+- [x] Run end-to-end tests.
+- [x] Run TypeScript checks.
+- [x] Run lint checks.
+- [x] Run production builds.
+- [x] Verify mobile layouts.
+- [x] Verify desktop layouts.
+- [x] Verify both themes.
+- [x] Verify subscription enforcement.
+- [x] Verify simulated payment activation.
+- [x] Verify administrator permissions.
+- [x] Verify database migrations.
+- [x] Verify backup and restore.
+- [x] Review remaining TODO and FIXME comments.
+- [x] Remove unused mock production code.
+- [x] Review documentation.
+- [x] Record all external blockers.
+- [x] Create final completion report.
 
 ## Completion Rules
 

@@ -1,0 +1,28 @@
+[Unit]
+Description=Ad Traffic Monitor API Service
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=atm
+Group=atm
+WorkingDirectory=/opt/ad-traffic-monitor
+EnvironmentFile=/etc/ad-traffic-monitor/env
+ExecStart=/opt/ad-traffic-monitor/bin/atm-api
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/ad-traffic-monitor
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target
