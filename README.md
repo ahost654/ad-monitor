@@ -45,4 +45,4 @@ Payments use the deterministic mock provider in development. The API will not st
 
 ## Production
 
-Production deployment needs a real SMTP service, a TRON API credential, a watch-only wallet configuration, and unique values for `SESSION_SECRET` and `ENCRYPTION_KEY`. Do not commit those values. See `docs/DEPLOYMENT.md` when it is added by the deployment phase.
+Production deployment needs a real SMTP service, a TronGrid API key (`TRON_API_KEY`), pre-imported watch-only TRON deposit addresses (`WALLET_PROVIDER=watch`), and unique values for `SESSION_SECRET` and `ENCRYPTION_KEY`. Do not commit those values. See [Deployment Guide](docs/DEPLOYMENT.md) and [Payment Architecture](docs/PAYMENTS.md).

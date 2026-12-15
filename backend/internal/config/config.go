@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"adtrafficmonitor/internal/payments"
 )
 
 const (
@@ -120,8 +122,11 @@ func (cfg *Config) validate() error {
 	if cfg.PaymentNetwork != "tron" {
 		return fmt.Errorf("PAYMENT_NETWORK must be tron")
 	}
-	if cfg.USDTContract == "" {
-		return fmt.Errorf("USDT_CONTRACT is required")
+	if cfg.USDTContract == "" || !payments.ValidateTronAddress(cfg.USDTContract) {
+		return fmt.Errorf("USDT_CONTRACT must be a valid TRON address")
+	}
+	if cfg.TreasuryAddress != "" && !payments.ValidateTronAddress(cfg.TreasuryAddress) {
+		return fmt.Errorf("TREASURY_ADDRESS must be a valid TRON address")
 	}
 	if cfg.AppEnv == "production" {
 		if cfg.PaymentProvider == "mock" || cfg.WalletProvider == "mock" {
@@ -129,6 +134,9 @@ func (cfg *Config) validate() error {
 		}
 		if !strings.HasPrefix(cfg.AppURL, "https://") {
 			return fmt.Errorf("production APP_URL must use https")
+		}
+		if !strings.HasPrefix(cfg.TronAPIURL, "https://") {
+			return fmt.Errorf("production TRON_API_URL must use https")
 		}
 		if cfg.SessionSecret == devSessionSecret || string(cfg.EncryptionKey) == devEncryptionKey {
 			return fmt.Errorf("production rejects development secrets")

@@ -14,6 +14,7 @@ import (
 
 	"adtrafficmonitor/internal/money"
 	"adtrafficmonitor/internal/netpolicy"
+	"adtrafficmonitor/internal/payments"
 )
 
 type Page struct {
@@ -286,7 +287,7 @@ func (s *Service) ImportAddresses(ctx context.Context, actor uuid.UUID, addresse
 	inserted := 0
 	for _, address := range addresses {
 		address = strings.TrimSpace(address)
-		if len(address) != 34 || !strings.HasPrefix(address, "T") {
+		if !payments.ValidateTronAddress(address) {
 			continue
 		}
 		var index int

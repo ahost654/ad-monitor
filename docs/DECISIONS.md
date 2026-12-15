@@ -80,3 +80,9 @@ DESIGN.md overrides generic design-skill output. A skill search suggested glassm
 Status: Accepted
 
 Transactional email is written to `email_outbox` and then sent through SMTP. Local Docker Compose runs Mailpit. Tests can read the outbox when SMTP is unavailable. Verification and reset links are not logged.
+
+## ADR-012 — Per-address TronGrid TRC20 monitoring and Base58Check validation
+
+Status: Accepted
+
+Global contract event polling (`/v1/contracts/{usdt}/events?limit=100`) cannot keep up with mainnet TRC20 USDT transfer volume without risking missed deposits. `ScanTron` instead queries `/v1/accounts/{deposit_address}/transactions/trc20` per open invoice (with pagination), verifies `token_info.address`, `decimals == 6`, and `type == Transfer`, and cross-checks `/wallet/gettransactioninfobyid` (`receipt.result == SUCCESS`) against `/wallet/getnowblock` for exact confirmation counts. All configured and imported TRON addresses undergo Base58Check (`0x41` + double-SHA256 checksum) validation.

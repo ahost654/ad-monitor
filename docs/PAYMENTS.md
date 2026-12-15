@@ -21,13 +21,14 @@ Subscriptions settle in USDT on the TRON TRC20 network using exact integer micro
 - **Partial & Multiple Payments**: `payment_allocations` sums confirmed transfers per invoice (`received_micro`). Partial payments leave the invoice in `underpaid` until the full amount is confirmed.
 - **Overpayment**: Payments exceeding `amount_micro` mark the invoice `overpaid` and activate the subscription.
 - **Late / Expired Payments**: Transfers occurring after `expires_at` or partial payments remaining after expiry transition the invoice to `manual_review` instead of automatically activating.
-- **Idempotency & Checkpoints**: `blockchain_transactions` enforces `UNIQUE (network, tx_id, event_index)`. The worker persists `blockchain_scan_checkpoints` with an overlapping scan window (`-60s` on TronGrid, `-20` rows on mock) for restart recovery.
+- **Idempotency & Checkpoints**: `blockchain_transactions` enforces `UNIQUE (network, tx_id, event_index)`. The worker persists `blockchain_scan_checkpoints` with an overlapping scan window (`-20` rows on mock; latest scanned block height on TRON) for restart recovery.
 
-## Watch-Only Wallet Security
+## Watch-Only Wallet & TronGrid Security
 
-- The API and worker never store or accept private keys or recovery phrases.
-- Automatic treasury sweeps remain disabled (`sweep_enabled: false`).
-- In production (`WALLET_PROVIDER=watch`), administrators import public watch-only `T...` deposit addresses via `/admin/wallets` (`POST /api/v1/admin/wallets/addresses`).
+- **Address Validation**: Watch-only TRON addresses imported via `/admin/wallets`, `USDT_CONTRACT`, and `TREASURY_ADDRESS` are validated using Base58Check decoding (version byte `0x41` + double-SHA256 checksum).
+- **Per-Address TRC20 Monitoring**: In production (`PAYMENT_PROVIDER=tron`), `ScanTron` polls TronGrid `/v1/accounts/{address}/transactions/trc20` per open invoice deposit address (with pagination), enforces `type=Transfer`, `decimals=6`, and exact `USDT_CONTRACT`, and checks `/wallet/gettransactioninfobyid` (`receipt.result=SUCCESS`) plus `/wallet/getnowblock` for exact confirmation tracking (`1..19+`).
+- **Watch-Only Wallet Security**: The API and worker never store or accept private keys or recovery phrases. Automatic treasury sweeps remain disabled (`sweep_enabled: false`).
+- **Production Pool**: In production (`WALLET_PROVIDER=watch`), administrators must import public watch-only `T...` deposit addresses via `/admin/wallets` (`POST /api/v1/admin/wallets/addresses`) before customers can create checkout invoices.
 
 ## Development vs Production
 

@@ -443,3 +443,128 @@ func TestIntegrationAnalyticsAndAbusePrevention(t *testing.T) {
 		t.Fatalf("unexpected stats: %+v", stats)
 	}
 }
+
+func TestIntegrationScanTronAndWatchOnlyWallets(t *testing.T) {
+	var latestBlock int64 = 1000
+	var receiptResult = "SUCCESS"
+	var txBlock int64 = 1000 // 1 confirmation initially
+
+	const watchAddr = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
+	const usdtContract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+
+	tronMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/wallet/getnowblock":
+			_, _ = fmt.Fprintf(w, `{"block_header":{"raw_data":{"number":%d}}}`, latestBlock)
+		case r.URL.Path == "/wallet/gettransactioninfobyid":
+			var reqBody struct {
+				Value string `json:"value"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&reqBody)
+			if reqBody.Value == "tx_reverted" {
+				_, _ = w.Write([]byte(`{"id":"tx_reverted","blockNumber":1000,"receipt":{"result":"REVERT"}}`))
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"id":%q,"blockNumber":%d,"receipt":{"result":%q}}`, reqBody.Value, txBlock, receiptResult)
+		case r.URL.Path == "/v1/accounts/"+watchAddr+"/transactions/trc20":
+			_, _ = fmt.Fprintf(w, `{
+				"data":[
+					{
+						"transaction_id":"tx_reverted",
+						"block_timestamp":%d,
+						"from":"TSender1",
+						"to":%q,
+						"type":"Transfer",
+						"value":"2000000",
+						"token_info":{"address":%q,"symbol":"USDT","decimals":6}
+					},
+					{
+						"transaction_id":"tx_fake",
+						"block_timestamp":%d,
+						"from":"TSender1",
+						"to":%q,
+						"type":"Transfer",
+						"value":"2000000",
+						"token_info":{"address":"TFakeContract000000000000000000000","symbol":"USDT","decimals":6}
+					},
+					{
+						"transaction_id":"tx_real_1",
+						"block_timestamp":%d,
+						"from":"TSender1",
+						"to":%q,
+						"type":"Transfer",
+						"value":"2000000",
+						"token_info":{"address":%q,"symbol":"USDT","decimals":6}
+					}
+				],
+				"meta":{"fingerprint":""}
+			}`, time.Now().UnixMilli(), watchAddr, usdtContract, time.Now().UnixMilli(), watchAddr, time.Now().UnixMilli(), watchAddr, usdtContract)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer tronMock.Close()
+
+	svc, _, pool, _ := setupIntegration(t)
+	ctx := context.Background()
+
+	// Build a service instance configured for watch-only wallet + TronGrid test server
+	cfg := svc.Config()
+	cfg.PaymentProvider = "tron"
+	cfg.WalletProvider = "watch"
+	cfg.TronAPIURL = tronMock.URL
+	cfg.TronAPIKey = "test-trongrid-key"
+	tronSvc := app.New(cfg, pool, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	admin, err := svc.BootstrapAdmin(ctx, "admin@example.com", "AdminPass12345!", "Admin")
+	if err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	// Invalid checksum address must be skipped; valid Base58Check address must be imported
+	inserted, err := tronSvc.ImportAddresses(ctx, admin.ID, []string{"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6x", watchAddr})
+	if err != nil || inserted != 1 {
+		t.Fatalf("expected 1 valid address imported, got %d (%v)", inserted, err)
+	}
+
+	u := createVerifiedUser(t, svc, pool, "tronpayer@example.com")
+	daily1 := planIDByCode(t, pool, "daily_1") // 2_000_000 micro-USDT
+	if err := svc.SetPlanEnabled(ctx, admin.ID, daily1, true); err != nil {
+		t.Fatalf("enable plan: %v", err)
+	}
+
+	inv, err := tronSvc.Checkout(ctx, u.ID, daily1)
+	if err != nil {
+		t.Fatalf("checkout: %v", err)
+	}
+	if inv.DepositAddress != watchAddr {
+		t.Fatalf("expected watch-only address %s, got %s", watchAddr, inv.DepositAddress)
+	}
+
+	// Scan 1: 1 confirmation -> confirming (not yet activated)
+	if err := tronSvc.ScanTron(ctx); err != nil {
+		t.Fatalf("scan 1: %v", err)
+	}
+	got, err := svc.GetInvoice(ctx, u.ID, inv.ID)
+	if err != nil || got.Status != "confirming" {
+		t.Fatalf("expected confirming at 1 conf, got %s (%v)", got.Status, err)
+	}
+	sub, _ := svc.CurrentSubscription(ctx, u.ID)
+	if sub != nil {
+		t.Fatalf("expected no active subscription before 19 confirmations, got %+v", sub)
+	}
+
+	// Scan 2: block advances to 1018 (19 confirmations) -> confirmed + subscription active
+	latestBlock = 1018
+	if err := tronSvc.ScanTron(ctx); err != nil {
+		t.Fatalf("scan 2: %v", err)
+	}
+	got, err = svc.GetInvoice(ctx, u.ID, inv.ID)
+	if err != nil || got.Status != "confirmed" {
+		t.Fatalf("expected confirmed at 19 conf, got %s (%v)", got.Status, err)
+	}
+	sub, err = svc.CurrentSubscription(ctx, u.ID)
+	if err != nil || sub == nil || sub.Status != "active" {
+		t.Fatalf("expected active subscription after 19 conf, got %+v (%v)", sub, err)
+	}
+}
