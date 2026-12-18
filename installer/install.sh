@@ -302,12 +302,12 @@ apt-get install -y --no-install-recommends \
   postgresql postgresql-client redis-server nginx certbot python3-certbot-nginx \
   ufw curl ca-certificates tar openssl git gnupg
 
-systemctl enable --now postgresql redis-serve
+systemctl enable --now postgresql redis-server
 
 # Ensure Redis only listens locally
 if command -v redis-cli >/dev/null 2>&1; then
   sed -i 's/^bind .*/bind 127.0.0.1 ::1/' /etc/redis/redis.conf 2>/dev/null || true
-  systemctl restart redis-serve
+  systemctl restart redis-server
 fi
 
 # Optional self-hosted send-only Postfix + OpenDKIM setup
@@ -426,7 +426,7 @@ else
   (
     cd "$SRC_DIR/backend"
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$APP_DIR/bin/atm-api" ./cmd/api
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$APP_DIR/bin/atm-worker" ./cmd/worke
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$APP_DIR/bin/atm-worker" ./cmd/worker
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$APP_DIR/bin/atm-admin" ./cmd/admin
   )
 
@@ -532,7 +532,7 @@ echo "==> Installing and enabling systemd services for boot..."
 cp "$SRC_DIR/deploy/systemd/atm-api.service" /etc/systemd/system/atm-api.service
 cp "$SRC_DIR/deploy/systemd/atm-worker.service" /etc/systemd/system/atm-worker.service
 systemctl daemon-reload
-systemctl enable atm-api atm-worke
+systemctl enable atm-api atm-worker
 
 echo "==> Configuring Nginx (frontend static service + API proxy)..."
 NGINX_SITE="/etc/nginx/sites-available/ad-traffic-monitor.conf"
@@ -649,14 +649,14 @@ fi
 SERVICES_STARTED="false"
 if [[ -n "${SMTP_HOST:-}" && -n "${TRON_API_KEY:-}" ]]; then
   echo "==> Starting atm-api and atm-worker..."
-  systemctl enable --now atm-api atm-worke
+  systemctl enable --now atm-api atm-worker
   SERVICES_STARTED="true"
   echo "==> Health check:"
   sleep 2
   curl -fsS http://127.0.0.1:8080/health/ready || true
   echo
 else
-  systemctl enable atm-api atm-worke
+  systemctl enable atm-api atm-worker
 fi
 
 SERVER_IP="$(curl -fsS -4 --max-time 3 https://ifconfig.me 2>/dev/null || hostname -I | awk '{print $1}')"

@@ -49,3 +49,12 @@ Follow the interactive prompts, then add the printed DNS records (`A`, SPF, DKIM
 
 - Local `.env` still holds `APP_ENV=production` placeholders from earlier user edits; for local dev testing run `cp .env.example .env`.
 - Do not mix Windows and Linux `node_modules` or binaries; run Linux tools inside WSL2 (`wsl.exe -d Ubuntu-24.04`).
+
+## Ubuntu 24.04 Installer Follow-up (2026-12-18)
+
+- **Issue reported**: Fresh install stopped after installing system packages because `installer/install.sh` attempted to enable the nonexistent `redis-serve` unit.
+- **Fixes made**: Corrected the Redis unit name to `redis-server`, the Go worker package path to `./cmd/worker`, and three truncated `atm-worker` service references in `installer/install.sh`.
+- **Files changed**: `installer/install.sh`, `docs/PROGRESS.md`.
+- **Validation**: `git diff --check` passed and a repository search confirmed no remaining truncated Redis or worker references in the installer. Bash syntax/runtime checks could not run in this session because WSL and the available Bash launcher both failed with `Wsl/Service/E_UNEXPECTED` / `Bash/Service/E_UNEXPECTED`.
+- **Known limitation**: This fixes the reported stop and additional deterministic typos later in the same install path; a full clean Ubuntu VPS installation has not been run here.
+- **Next exact action**: Re-run `sudo ./installer/install.sh` from the repository on Ubuntu 24.04. The first attempt already installed OS packages, so rerunning should continue with the corrected unit name.
