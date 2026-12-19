@@ -157,9 +157,11 @@ Support:
 - Destination visits.
 - Daily traffic.
 - Hourly traffic.
-- Country distribution.
-- Device distribution.
+- Country distribution (via local GeoIP CIDR/MMDB database).
+- Device distribution (`desktop`, `mobile`, `tablet`, `console`, `tv`, `car browser`, `smart display`, `camera`, `portable media player`, `unknown`).
 - Browser distribution.
+- IPv4 and IPv6 distribution.
+- Bot, proxy, empty user-agent, suspicious user-agent, and access-denial counts.
 - Abuse-prevention statistics.
 - Date range filtering.
 
@@ -172,12 +174,14 @@ Use aggregated statistics for dashboard queries.
 Administrator-only settings.
 
 Support:
-- IPv4 addresses.
-- IPv6 addresses.
+- IPv4 addresses and IPv6 addresses (without treating IPv6 alone as malicious).
 - CIDR ranges.
-- Bulk IP list import.
-- IP allowlists.
-- IP blocklists.
+- Bulk IP list import (blocklist, allowlist, proxy/VPN CIDR ranges).
+- IP allowlists and IP blocklists.
+- Proxy detection (proxy CIDR ranges and HTTP proxy/forwarding headers).
+- Generic bot detection, empty user-agent detection, and configurable suspicious user-agent rules (`contains`, `prefix`, `suffix`, `exact`, `regex`).
+- Configurable AND/OR security policy rules (`allow` / `deny`) evaluated consistently across root and protected subdirectory paths.
+- Explicit HTTP 403 access-denied responses displaying matched rules, denial reasons, incident reference IDs, and false-positive support ticket submission.
 - Rate limiting.
 - Automated abuse detection.
 - List validation.
@@ -432,6 +436,7 @@ Implement:
 - Acceptable use policy.
 - Refund policy.
 - Contact page.
+- Transparent access-denied and false-positive support appeal page (`/access-denied`).
 
 Legal policy drafts must be clearly identified for operator review before production deployment.
 

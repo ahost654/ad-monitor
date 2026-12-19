@@ -273,6 +273,20 @@ Do not perform real blockchain transfers during development.
 - [x] Record all external blockers.
 - [x] Create final completion report.
 
+## Phase 14 — Traffic Classification, Bot Protection & Transparent Access Control
+
+- [x] Review and update project requirements, architecture, API, security, and PHP integration documentation (preserving non-evasion and privacy rules).
+- [x] Implement local GeoIP database loader and country lookup (`internal/geoip` supporting embedded RIR CIDR database and `GEOIP_DB_PATH` `.csv`/`.mmdb`).
+- [x] Expand device classification (`desktop`, `mobile`, `tablet`, `console`, `tv`, `car browser`, `smart display`, `camera`, `portable media player`, `unknown`).
+- [x] Implement IPv4/IPv6 classification ensuring IPv6 alone is never treated as malicious.
+- [x] Implement generic bot detection, proxy detection (header & proxy CIDR ranges), empty UA detection, and configurable suspicious user-agent rules.
+- [x] Implement configurable AND/OR security policy engine (`allow`/`deny` conditions & groups across device, country, IP version/CIDR, bot, proxy, UA, and canonicalized protected subdirectory `request_path`).
+- [x] Add Goose migration (`00003_traffic_security.sql`) for enriched security event fields, matched rules/reasons, `ip_proxy_ranges`, `suspicious_ua_rules`, `security_rules`, and `support_tickets`.
+- [x] Preserve existing 3-line PHP installation snippet while returning transparent HTTP 403 access-denied responses with denial reason, incident reference, and false-positive appeal link.
+- [x] Build public `/access-denied` false-positive support ticket flow, customer `/app/support` ticket list, and administrator `/admin/security` + `/admin/tickets` management interfaces.
+- [x] Add unit and integration tests covering all 10 devices, local GeoIP, IPv4/IPv6 neutrality, bot/proxy/UA rules, AND/OR conditions, protected subdirectories, and transparent access-denied/support ticket workflows. *(DB integration tests written & compiled; live PostgreSQL/Redis execution skipped in this session because Docker Desktop daemon was not running.)*
+- [x] Run backend, frontend, and script validations and create Phase 14 completion report.
+
 ## Completion Rules
 
 The project is not complete merely because pages render.

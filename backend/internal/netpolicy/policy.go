@@ -85,28 +85,46 @@ func isPublic(addr netip.Addr) bool {
 	return true
 }
 
-// ClassifyUserAgent returns a coarse device and browser family for analytics.
-// The result is never used to choose a destination.
+// ClassifyUserAgent returns a coarse device category and browser family for analytics
+// and security policy classification.
+// Supported devices: desktop, mobile, tablet, console, tv, car browser,
+// smart display, camera, portable media player, unknown.
 func ClassifyUserAgent(ua string) (device, browser string) {
-	lower := strings.ToLower(ua)
+	lower := strings.ToLower(strings.TrimSpace(ua))
 	switch {
 	case lower == "":
 		device = "unknown"
-	case strings.Contains(lower, "bot") || strings.Contains(lower, "spider") || strings.Contains(lower, "crawler"):
-		device = "bot"
-	case strings.Contains(lower, "tablet") || strings.Contains(lower, "ipad"):
+	case strings.Contains(lower, "tesla/") || strings.Contains(lower, "qtcarbrowser") || strings.Contains(lower, "carbrowser") || strings.Contains(lower, "android auto") || strings.Contains(lower, "applecarplay") || strings.Contains(lower, "qnx car"):
+		device = "car browser"
+	case strings.Contains(lower, "echo show") || strings.Contains(lower, "nest hub") || strings.Contains(lower, "smartdisplay") || strings.Contains(lower, "smart display") || strings.Contains(lower, "lenovo smart display") || strings.Contains(lower, "facebookexternalhit") == false && strings.Contains(lower, "portal/"):
+		device = "smart display"
+	case strings.Contains(lower, "gopro") || strings.Contains(lower, "nikon") || strings.Contains(lower, "canon") || strings.Contains(lower, "sony dsc") || strings.Contains(lower, "hikvision") || strings.Contains(lower, "dahua") || strings.Contains(lower, "camera/"):
+		device = "camera"
+	case strings.Contains(lower, "ipod") || strings.Contains(lower, "zune") || strings.Contains(lower, "walkman") || strings.Contains(lower, "cowon") || strings.Contains(lower, "archos") || strings.Contains(lower, "sansa") || strings.Contains(lower, "portable media player"):
+		device = "portable media player"
+	case strings.Contains(lower, "playstation") || strings.Contains(lower, "ps5") || strings.Contains(lower, "ps4") || strings.Contains(lower, "ps3") || strings.Contains(lower, "ps vita") || strings.Contains(lower, "xbox") || strings.Contains(lower, "nintendo") || strings.Contains(lower, "steam deck"):
+		device = "console"
+	case strings.Contains(lower, "smarttv") || strings.Contains(lower, "smart-tv") || strings.Contains(lower, "googletv") || strings.Contains(lower, "appletv") || strings.Contains(lower, "apple tv") || strings.Contains(lower, "firetv") || strings.Contains(lower, "fire tv") || strings.Contains(lower, "roku") || strings.Contains(lower, "hbbtv") || strings.Contains(lower, "netcast") || strings.Contains(lower, "vidaa") || strings.Contains(lower, "bravia") || strings.Contains(lower, "crkey") || strings.Contains(lower, "web0s") || strings.Contains(lower, "android tv") || (strings.Contains(lower, "tizen") && !strings.Contains(lower, "mobile")) || (strings.Contains(lower, "aft") && strings.Contains(lower, "build")):
+		device = "tv"
+	case strings.Contains(lower, "ipad") || strings.Contains(lower, "tablet") || strings.Contains(lower, "kindle") || strings.Contains(lower, "silk/") || strings.Contains(lower, "playbook") || strings.Contains(lower, "sm-t") || (strings.Contains(lower, "android") && !strings.Contains(lower, "mobile")):
 		device = "tablet"
-	case strings.Contains(lower, "mobile") || strings.Contains(lower, "iphone") || strings.Contains(lower, "android"):
+	case strings.Contains(lower, "mobile") || strings.Contains(lower, "iphone") || strings.Contains(lower, "android") || strings.Contains(lower, "windows phone") || strings.Contains(lower, "iemobile") || strings.Contains(lower, "blackberry") || strings.Contains(lower, "opera mini") || strings.Contains(lower, "kaios"):
 		device = "mobile"
-	default:
+	case strings.Contains(lower, "windows nt") || strings.Contains(lower, "macintosh") || strings.Contains(lower, "mac os x") || strings.Contains(lower, "x11") || strings.Contains(lower, "linux x86_64") || strings.Contains(lower, "linux i686") || strings.Contains(lower, "cros") || strings.Contains(lower, "freebsd"):
 		device = "desktop"
+	default:
+		device = "unknown"
 	}
 	switch {
-	case strings.Contains(lower, "edg/"):
+	case strings.Contains(lower, "edg/") || strings.Contains(lower, "edga/") || strings.Contains(lower, "edgios/"):
 		browser = "edge"
-	case strings.Contains(lower, "chrome/") && !strings.Contains(lower, "edg/"):
+	case strings.Contains(lower, "opr/") || strings.Contains(lower, "opera"):
+		browser = "opera"
+	case strings.Contains(lower, "samsungbrowser/"):
+		browser = "samsung"
+	case strings.Contains(lower, "chrome/") || strings.Contains(lower, "crios/"):
 		browser = "chrome"
-	case strings.Contains(lower, "firefox/"):
+	case strings.Contains(lower, "firefox/") || strings.Contains(lower, "fxios/"):
 		browser = "firefox"
 	case strings.Contains(lower, "safari/") && !strings.Contains(lower, "chrome/"):
 		browser = "safari"

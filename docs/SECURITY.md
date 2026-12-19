@@ -19,10 +19,14 @@
 
 - Integration endpoints authenticate via per-campaign `key_id` and AES-GCM encrypted HMAC-SHA256 signing secrets with a 300-second replay timestamp window.
 - Public URLs (`website_url`, `destination_url`) are restricted to `http`/`https`, strip userinfo credentials, and reject loopback, private, link-local, `.localhost`, `.local`, and `.internal` hosts. The backend never fetches arbitrary customer URLs.
-- Destination routing is transparent and uniform across all visitor user agents. IP allowlists, blocklists, and rate limits serve solely as security/abuse controls.
+- Destination routing is transparent and uniform across all visitor user agents. IP allowlists, blocklists, proxy detection, bot protection, suspicious user-agent rules, AND/OR security policies, and rate limits serve solely as security/abuse controls.
+- Restricted visitors receive an explicit HTTP `403 Forbidden` access-denied response showing the denial reason, matched security rule, Incident Reference ID, and an appeal link to submit a false-positive support ticket (`/access-denied`).
+- Security policies evaluate consistently on direct requests to protected subdirectories using canonicalized paths (`path.Clean` after decoding traversal sequences) and `auto_prepend_file` integration guidance.
+- IPv4 and IPv6 addresses are normalized cleanly (IPv4-mapped IPv6 unmapped) for CIDR, GeoIP, and policy matching; IPv6 alone is never treated as malicious.
 
 ## Secrets, Privacy & Headers
 
-- Raw visitor IP addresses are not stored in `traffic_events`; only a daily HMAC-SHA256 digest (`DailyIPHash`) is stored.
+- Raw visitor IP addresses are not stored in `traffic_events` or `support_tickets`; only a daily salted HMAC-SHA256 digest (`DailyIPHash`) is stored.
+- Country detection resolves locally inside the Go backend (`internal/geoip`) using an embedded RIR CIDR database (`data/geoip.csv.gz`) or operator-provided local `.mmdb`/`.csv` database (`GEOIP_DB_PATH`) with zero external GeoIP API calls.
 - Strict CORS origin allowlist (`CORS_ORIGINS`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, and `Cache-Control: no-store` on API responses.
 - Production startup refuses to boot with `PAYMENT_PROVIDER=mock`, `WALLET_PROVIDER=mock`, `http://` `APP_URL`, default development secrets, or missing `SMTP_HOST` / `TRON_API_KEY`.

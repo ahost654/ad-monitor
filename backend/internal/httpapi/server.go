@@ -45,6 +45,7 @@ func New(svc *app.Service, cfg config.Config, log *slog.Logger) http.Handler {
 		r.Get("/settings/public", h.publicSettings)
 		r.Get("/plans", h.publicPlans)
 		r.Post("/contact", h.contact)
+		r.Post("/support/tickets", h.submitSupportTicket)
 		r.Post("/auth/register", h.register)
 		r.Post("/auth/login", h.login)
 		r.Post("/auth/verify-email", h.verifyEmail)
@@ -76,6 +77,12 @@ func New(svc *app.Service, cfg config.Config, log *slog.Logger) http.Handler {
 				r.Get("/campaigns/{id}/stats", h.campaignStats)
 				r.Get("/campaigns/{id}/integration", h.integration)
 				r.Post("/campaigns/{id}/rotate-credentials", h.rotate)
+				r.Get("/campaigns/{id}/security-events", h.campaignSecurityEvents)
+				r.Get("/campaigns/{id}/security-rules", h.campaignSecurityRules)
+				r.Post("/campaigns/{id}/security-rules", h.createCampaignSecurityRule)
+				r.Patch("/campaigns/{id}/security-rules/{ruleId}", h.updateCampaignSecurityRule)
+				r.Delete("/campaigns/{id}/security-rules/{ruleId}", h.deleteCampaignSecurityRule)
+				r.Get("/support/tickets", h.customerSupportTickets)
 				r.Get("/subscriptions/current", h.currentSub)
 				r.Get("/subscriptions/history", h.subHistory)
 				r.Post("/subscriptions/checkout", h.checkout)
@@ -114,9 +121,21 @@ func New(svc *app.Service, cfg config.Config, log *slog.Logger) http.Handler {
 					r.Post("/wallets/addresses", h.importWallets)
 					r.Get("/abuse/blocklist", h.blocklist)
 					r.Get("/abuse/allowlist", h.allowlist)
+					r.Get("/abuse/proxylist", h.proxylist)
 					r.Get("/abuse/imports", h.abuseImports)
 					r.Post("/abuse/import", h.importAbuse)
 					r.Delete("/abuse/{list}/{id}", h.deleteAbuse)
+					r.Get("/security/rules", h.adminSecurityRules)
+					r.Post("/security/rules", h.createAdminSecurityRule)
+					r.Patch("/security/rules/{id}", h.updateAdminSecurityRule)
+					r.Delete("/security/rules/{id}", h.deleteAdminSecurityRule)
+					r.Get("/security/ua-rules", h.listUARules)
+					r.Post("/security/ua-rules", h.createUARule)
+					r.Patch("/security/ua-rules/{id}", h.updateUARule)
+					r.Delete("/security/ua-rules/{id}", h.deleteUARule)
+					r.Get("/security/events", h.adminSecurityEvents)
+					r.Get("/support/tickets", h.adminSupportTickets)
+					r.Patch("/support/tickets/{id}", h.adminUpdateSupportTicket)
 					r.Get("/settings", h.adminSettings)
 					r.Put("/settings", h.updateSettings)
 					r.Get("/announcements", h.adminAnnouncements)
@@ -955,6 +974,10 @@ func (h *Handler) blocklist(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) allowlist(w http.ResponseWriter, r *http.Request) {
 	h.ipList(w, r, "allow")
+}
+
+func (h *Handler) proxylist(w http.ResponseWriter, r *http.Request) {
+	h.ipList(w, r, "proxy")
 }
 
 func (h *Handler) ipList(w http.ResponseWriter, r *http.Request, list string) {

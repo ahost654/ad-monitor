@@ -92,6 +92,7 @@ func resetTestState(t *testing.T, ctx context.Context, pool *pgxpool.Pool, rdb *
 	}
 	_, err := pool.Exec(ctx, `
 		TRUNCATE TABLE
+			support_tickets, security_rules, suspicious_ua_rules, ip_proxy_ranges,
 			email_outbox, outbox_events, background_jobs, audit_logs, announcements,
 			list_imports, ip_allowlist, ip_blocklist, mock_chain_transfers,
 			blockchain_scan_checkpoints, payment_allocations, blockchain_transactions,
@@ -566,5 +567,138 @@ func TestIntegrationScanTronAndWatchOnlyWallets(t *testing.T) {
 	sub, err = svc.CurrentSubscription(ctx, u.ID)
 	if err != nil || sub == nil || sub.Status != "active" {
 		t.Fatalf("expected active subscription after 19 conf, got %+v (%v)", sub, err)
+	}
+}
+
+func TestIntegrationSecurityPoliciesGeoIPAndSupportTickets(t *testing.T) {
+	svc, handler, pool, _ := setupIntegration(t)
+	ctx := context.Background()
+
+	admin, err := svc.BootstrapAdmin(ctx, "admin@example.com", "AdminPass12345!", "Root Admin")
+	if err != nil {
+		t.Fatalf("bootstrap admin: %v", err)
+	}
+	u := createVerifiedUser(t, svc, pool, "secowner@example.com")
+	if err := svc.GrantSubscription(ctx, admin.ID, u.ID, planIDByCode(t, pool, "daily_10")); err != nil {
+		t.Fatalf("grant sub: %v", err)
+	}
+	camp, secretRaw, err := svc.CreateCampaign(ctx, u.ID, "https://example.com", "https://dest.example.com")
+	if err != nil {
+		t.Fatalf("create campaign: %v", err)
+	}
+	inst, err := svc.IntegrationInstructions(ctx, u.ID, camp.ID)
+	if err != nil {
+		t.Fatalf("integration: %v", err)
+	}
+	keyID := inst["key_id"].(string)
+
+	// Import a proxy CIDR range (IPv6 documentation proxy range) and a suspicious UA rule.
+	if res, err := svc.ImportIPList(ctx, admin.ID, "proxy", "2001:db8:cafe::/48"); err != nil || res["inserted"] != 1 {
+		t.Fatalf("import proxy range: %+v (%v)", res, err)
+	}
+	if _, err := svc.SaveSuspiciousUARule(ctx, admin.ID, nil, app.SuspiciousUARuleRecord{
+		Name:      "Block BadScanner",
+		Pattern:   "BadScanner",
+		MatchType: "contains",
+		Enabled:   true,
+	}); err != nil {
+		t.Fatalf("save ua rule: %v", err)
+	}
+
+	// Create an AND/OR security policy: deny direct requests under /protected when (is_proxy OR is_suspicious_ua OR is_empty_ua).
+	var ruleJSON = `{
+		"name": "Protect Subdirectory Access",
+		"description": "Deny proxy, empty UA, or suspicious scanner on /protected paths",
+		"action": "deny",
+		"logic_operator": "AND",
+		"priority": 10,
+		"enabled": true,
+		"denial_reason": "Restricted network or automated client on protected path",
+		"conditions": {
+			"operator": "AND",
+			"conditions": [
+				{"field": "request_path", "operator": "prefix", "value": "/protected"}
+			],
+			"groups": [
+				{
+					"operator": "OR",
+					"conditions": [
+						{"field": "is_proxy", "operator": "eq", "value": "true"},
+						{"field": "is_suspicious_ua", "operator": "eq", "value": "true"},
+						{"field": "is_empty_ua", "operator": "eq", "value": "true"}
+					]
+				}
+			]
+		}
+	}`
+	adminSess, err := svc.Login(ctx, "admin@example.com", "AdminPass12345!", "", "TestAdmin", "198.51.100.1")
+	if err != nil {
+		t.Fatalf("admin login: %v", err)
+	}
+	reqRule := httptest.NewRequest(http.MethodPost, "/api/v1/admin/security/rules", strings.NewReader(ruleJSON))
+	reqRule.AddCookie(&http.Cookie{Name: app.SessionCookie, Value: adminSess.Token})
+	reqRule.Header.Set("X-CSRF-Token", adminSess.CSRF)
+	recRule := httptest.NewRecorder()
+	handler.ServeHTTP(recRule, reqRule)
+	if recRule.Code != http.StatusCreated {
+		t.Fatalf("expected 201 creating security rule, got %d: %s", recRule.Code, recRule.Body.String())
+	}
+
+	send := func(ip, ua, pageURL string) app.Decision {
+		body, _ := json.Marshal(map[string]any{
+			"type":       "visit",
+			"page_url":   pageURL,
+			"user_agent": ua,
+		})
+		ts := fmt.Sprintf("%d", time.Now().Unix())
+		sig := secret.SignHMAC(secretRaw, ts+"."+string(body))
+		dec, err := svc.IngestEvent(ctx, keyID, ts, sig, body, ip)
+		if err != nil {
+			t.Fatalf("ingest: %v", err)
+		}
+		return dec
+	}
+
+	// 1. Clean IPv6 human visitor accessing /protected/panel.php must be allowed (IPv6 alone is never malicious).
+	ipv6Human := send("2001:4860:4860::8888", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0", "https://example.com/protected/panel.php")
+	if !ipv6Human.Redirect || ipv6Human.AccessDenied {
+		t.Fatalf("expected normal IPv6 visitor to be allowed, got %+v", ipv6Human)
+	}
+	if ipv6Human.Classification == nil || ipv6Human.Classification.Country != "US" || ipv6Human.Classification.IPVersion != "ipv6" {
+		t.Fatalf("expected GeoIP country US and ipv6 classification, got %+v", ipv6Human.Classification)
+	}
+
+	// 2. Direct subdirectory traversal with proxy IP must be blocked with explicit reason, matched rule, and support URL.
+	deniedProxy := send("2001:db8:cafe::1", "Mozilla/5.0 (X11; Linux x86_64) Firefox/124.0", "https://example.com/public/../protected/panel.php")
+	if deniedProxy.Redirect || !deniedProxy.AccessDenied || deniedProxy.MatchedRuleName != "Protect Subdirectory Access" {
+		t.Fatalf("expected policy denial on traversed /protected path, got %+v", deniedProxy)
+	}
+	if deniedProxy.IncidentID == "" || !strings.Contains(deniedProxy.SupportURL, deniedProxy.IncidentID) {
+		t.Fatalf("expected incident ID and support appeal URL, got %+v", deniedProxy)
+	}
+
+	// 3. Submit false-positive support ticket referencing IncidentID via public endpoint.
+	ticketPayload := fmt.Sprintf(`{
+		"email": "visitor@example.org",
+		"name": "Blocked Visitor",
+		"subject": "False positive on protected panel",
+		"message": "I am a legitimate user accessing the protected panel from my ISP IPv6 network.",
+		"incident_id": %q
+	}`, deniedProxy.IncidentID)
+	reqTick := httptest.NewRequest(http.MethodPost, "/api/v1/support/tickets", strings.NewReader(ticketPayload))
+	recTick := httptest.NewRecorder()
+	handler.ServeHTTP(recTick, reqTick)
+	if recTick.Code != http.StatusCreated {
+		t.Fatalf("expected 201 submitting false-positive ticket, got %d: %s", recTick.Code, recTick.Body.String())
+	}
+
+	// 4. Verify admin security events and support tickets list include the recorded incident & ticket.
+	events, err := svc.SecurityEvents(ctx, &camp.ID, true, app.Page{Limit: 10})
+	if err != nil || len(events) != 1 || events[0].DenialReason == "" || events[0].RequestPath != "/protected/panel.php" {
+		t.Fatalf("expected 1 recorded denied security event, got %+v (%v)", events, err)
+	}
+	tickets, total, err := svc.AdminListSupportTickets(ctx, app.Page{Limit: 10})
+	if err != nil || total != 1 || tickets[0].MatchedRuleName != "Protect Subdirectory Access" {
+		t.Fatalf("expected 1 linked support ticket, got %+v (%v)", tickets, err)
 	}
 }

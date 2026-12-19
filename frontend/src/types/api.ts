@@ -103,6 +103,14 @@ export interface CampaignStats {
   countries: DimensionBucket[]
   devices: DimensionBucket[]
   browsers: DimensionBucket[]
+  ip_versions?: DimensionBucket[]
+  security_summary?: {
+    bots: number
+    proxies: number
+    empty_ua: number
+    suspicious_ua: number
+    denied: number
+  }
 }
 
 export interface PlanSnapshot {
@@ -227,12 +235,95 @@ export interface IPListEntry {
 
 export interface IPImportRecord {
   id: string
-  list_type: 'block' | 'allow'
+  list_type: 'block' | 'allow' | 'proxy'
   actor_id: string | null
   inserted: number
   duplicates: number
   invalid: number
   created_at: string
+}
+
+export interface PolicyCondition {
+  field: string
+  operator: string
+  value?: string
+  values?: string[]
+}
+
+export interface PolicyConditionGroup {
+  operator: 'AND' | 'OR'
+  conditions?: PolicyCondition[]
+  groups?: PolicyConditionGroup[]
+}
+
+export interface SecurityRule {
+  id: string
+  campaign_id?: string | null
+  name: string
+  description: string
+  action: 'allow' | 'deny'
+  logic_operator: 'AND' | 'OR'
+  conditions: PolicyConditionGroup
+  priority: number
+  enabled: boolean
+  denial_reason: string
+  created_at: string
+  updated_at: string
+}
+
+export interface SuspiciousUARule {
+  id: string
+  name: string
+  pattern: string
+  match_type: 'contains' | 'prefix' | 'suffix' | 'exact' | 'regex'
+  case_sensitive: boolean
+  enabled: boolean
+  description: string
+  created_at: string
+  updated_at: string
+}
+
+export interface SecurityEventEntry {
+  id: number
+  incident_id: string
+  campaign_id: string
+  campaign_name?: string
+  campaign_public_id?: string
+  occurred_at: string
+  kind: string
+  country: string
+  device: string
+  browser: string
+  ip_version: string
+  is_bot: boolean
+  is_proxy: boolean
+  is_empty_ua: boolean
+  is_suspicious_ua: boolean
+  request_path: string
+  matched_rule_id?: string | null
+  matched_rule_name: string
+  denial_reason: string
+  ip_hash: string
+}
+
+export interface SupportTicket {
+  id: string
+  reference_code: string
+  user_id?: string | null
+  campaign_id?: string | null
+  incident_id?: string | null
+  requester_email: string
+  requester_name: string
+  subject: string
+  message: string
+  request_path: string
+  denial_reason: string
+  matched_rule_name: string
+  status: 'open' | 'investigating' | 'resolved' | 'dismissed'
+  admin_notes: string
+  resolved_at?: string | null
+  created_at: string
+  updated_at: string
 }
 
 export interface AuditLogEntry {

@@ -8,6 +8,8 @@ import { StatusBadge } from '@/components/status-badge'
 import { CreateCampaignDialog } from '@/features/campaigns/CreateCampaignDialog'
 import LegalPage from '@/features/public/LegalPage'
 import LandingPage from '@/features/public/LandingPage'
+import AccessDeniedPage from '@/features/public/AccessDeniedPage'
+import { SecurityRuleBuilder } from '@/components/security-rule-builder'
 import { formatCountdown, formatLimit, formatUSDT, tronExplorerTxUrl } from '@/lib/format'
 
 function renderWithProviders(ui: ReactNode) {
@@ -73,5 +75,23 @@ describe('DESIGN.md component requirements', () => {
     renderWithProviders(<LandingPage />)
     expect(screen.getByRole('link', { name: /Create account/i })).toHaveAttribute('href', '/register')
     expect(screen.getByRole('link', { name: /View pricing/i })).toHaveAttribute('href', '/pricing')
+  })
+
+  it('renders explicit 403 access-denied notice and false-positive appeal form', () => {
+    renderWithProviders(<AccessDeniedPage />)
+    expect(screen.getByText(/403 · Access Denied/i)).toBeInTheDocument()
+    expect(screen.getByText(/Report a False Positive/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Submit False-Positive Ticket/i })).toBeInTheDocument()
+  })
+
+  it('submits AND/OR security policy conditions from SecurityRuleBuilder', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    render(<SecurityRuleBuilder onSubmit={onSubmit} />)
+    await user.type(screen.getByLabelText('Rule Name'), 'Protect Admin Subdir')
+    await user.click(screen.getByRole('button', { name: /Save Security Policy/i }))
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit.mock.calls[0][0].name).toBe('Protect Admin Subdir')
+    expect(onSubmit.mock.calls[0][0].conditions.operator).toBe('AND')
   })
 })

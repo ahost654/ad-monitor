@@ -28,9 +28,9 @@ export default function AdminSettingsPage() {
     integration_rate_limit: number
     maintenance_mode: boolean
   }>>({})
-  const [listType, setListType] = useState<'block' | 'allow'>('block')
+  const [listType, setListType] = useState<'block' | 'allow' | 'proxy'>('block')
   const [ipImportText, setIpImportText] = useState('')
-  const [deleteTarget, setDeleteTarget] = useState<{ list: 'block' | 'allow'; entry: IPListEntry } | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<{ list: 'block' | 'allow' | 'proxy'; entry: IPListEntry } | null>(null)
 
   const settingsQuery = useQuery<AdminSettings>({
     queryKey: ['admin', 'settings'],
@@ -56,6 +56,11 @@ export default function AdminSettingsPage() {
   const allowlistQuery = useQuery<IPListEntry[]>({
     queryKey: ['admin', 'abuse', 'allow'],
     queryFn: () => apiRequest<IPListEntry[]>('/api/v1/admin/abuse/allowlist'),
+  })
+
+  const proxylistQuery = useQuery<IPListEntry[]>({
+    queryKey: ['admin', 'abuse', 'proxy'],
+    queryFn: () => apiRequest<IPListEntry[]>('/api/v1/admin/abuse/proxylist'),
   })
 
   const importsQuery = useQuery<IPImportRecord[]>({
@@ -92,7 +97,7 @@ export default function AdminSettingsPage() {
   })
 
   const deleteIpMutation = useMutation({
-    mutationFn: ({ list, id }: { list: 'block' | 'allow'; id: string }) =>
+    mutationFn: ({ list, id }: { list: 'block' | 'allow' | 'proxy'; id: string }) =>
       apiRequest(`/api/v1/admin/abuse/${list}/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
       setDeleteTarget(null)
@@ -102,7 +107,12 @@ export default function AdminSettingsPage() {
     onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Unable to remove entry'),
   })
 
-  const activeEntries = listType === 'block' ? (blocklistQuery.data ?? []) : (allowlistQuery.data ?? [])
+  const activeEntries =
+    listType === 'block'
+      ? (blocklistQuery.data ?? [])
+      : listType === 'allow'
+        ? (allowlistQuery.data ?? [])
+        : (proxylistQuery.data ?? [])
 
   return (
     <div className="space-y-6">
@@ -244,10 +254,18 @@ export default function AdminSettingsPage() {
                 >
                   Allowlist ({allowlistQuery.data?.length ?? 0})
                 </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={listType === 'proxy' ? 'default' : 'outline'}
+                  onClick={() => setListType('proxy')}
+                >
+                  Proxy / VPN CIDRs ({proxylistQuery.data?.length ?? 0})
+                </Button>
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="ip-bulk">Bulk Import ({listType === 'block' ? 'Blocklist' : 'Allowlist'})</Label>
+                <Label htmlFor="ip-bulk">Bulk Import ({listType === 'block' ? 'Blocklist' : listType === 'allow' ? 'Allowlist' : 'Proxy / VPN CIDR List'})</Label>
                 <Textarea
                   id="ip-bulk"
                   value={ipImportText}

@@ -51,13 +51,31 @@ func TestValidatePublicURL(t *testing.T) {
 }
 
 func TestUserAgentDoesNotAffectAnythingButLabels(t *testing.T) {
-	device, browser := ClassifyUserAgent("Mozilla/5.0 (compatible; ExampleBot/1.0)")
-	if device != "bot" || browser == "" {
-		t.Fatalf("%s %s", device, browser)
+	cases := []struct {
+		ua     string
+		device string
+	}{
+		{"", "unknown"},
+		{"Mozilla/5.0 (compatible; ExampleBot/1.0)", "unknown"},
+		{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36", "desktop"},
+		{"Mozilla/5.0 Mobile Chrome/120.0", "mobile"},
+		{"Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1", "tablet"},
+		{"Mozilla/5.0 (PlayStation 5 10.00) AppleWebKit/605.1.15", "console"},
+		{"Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36", "tv"},
+		{"Mozilla/5.0 (X11; GNU/Linux) AppleWebKit/537.36 (KHTML, like Gecko) Chromium/92.0.4515.159 Safari/537.36 Tesla/2023.2", "car browser"},
+		{"Mozilla/5.0 (Linux; Android 9; Echo Show 8) AppleWebKit/537.36 Chrome/90.0 Safari/537.36", "smart display"},
+		{"GoPro-Hero12/1.0 Camera/2.0", "camera"},
+		{"Mozilla/5.0 (iPod touch; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15", "portable media player"},
 	}
-	device, browser = ClassifyUserAgent("Mozilla/5.0 Mobile Chrome/120.0")
-	if device != "mobile" || browser != "chrome" {
-		t.Fatalf("%s %s", device, browser)
+	for _, tc := range cases {
+		device, browser := ClassifyUserAgent(tc.ua)
+		if device != tc.device || browser == "" {
+			t.Fatalf("ua=%q: got (%q, %q), want device %q", tc.ua, device, browser, tc.device)
+		}
+	}
+	_, browser := ClassifyUserAgent("Mozilla/5.0 Mobile Chrome/120.0")
+	if browser != "chrome" {
+		t.Fatalf("expected chrome, got %s", browser)
 	}
 }
 

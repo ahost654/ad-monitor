@@ -41,11 +41,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ErrorState } from '@/components/error-state'
 import { PageHeader } from '@/components/page-header'
+import { SecurityRuleBuilder, type RuleFormPayload } from '@/components/security-rule-builder'
 import { StatCard } from '@/components/stat-card'
 import { StatusBadge } from '@/components/status-badge'
+import { Switch } from '@/components/ui/switch'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { apiRequest, ApiError } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
-import type { Campaign, CampaignIntegration, CampaignStats, DimensionBucket } from '@/types/api'
+import type { Campaign, CampaignIntegration, CampaignStats, DimensionBucket, SecurityEventEntry, SecurityRule } from '@/types/api'
 
 const urlRule = z
   .string()
@@ -128,6 +131,60 @@ export default function CampaignDetailPage() {
     queryKey: ['campaign', id, 'integration'],
     queryFn: () => apiRequest<CampaignIntegration>(`/api/v1/campaigns/${id}/integration`),
     enabled: Boolean(id),
+  })
+
+  const securityEventsQuery = useQuery<SecurityEventEntry[]>({
+    queryKey: ['campaign', id, 'security-events'],
+    queryFn: () => apiRequest<SecurityEventEntry[]>(`/api/v1/campaigns/${id}/security-events?limit=25`),
+    enabled: Boolean(id),
+  })
+
+  const securityRulesQuery = useQuery<SecurityRule[]>({
+    queryKey: ['campaign', id, 'security-rules'],
+    queryFn: () => apiRequest<SecurityRule[]>(`/api/v1/campaigns/${id}/security-rules`),
+    enabled: Boolean(id),
+  })
+
+  const createCampRuleMutation = useMutation({
+    mutationFn: (payload: RuleFormPayload) =>
+      apiRequest<SecurityRule>(`/api/v1/campaigns/${id}/security-rules`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['campaign', id, 'security-rules'] })
+      toast.success('Campaign security policy saved')
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Unable to save security rule'),
+  })
+
+  const toggleCampRuleMutation = useMutation({
+    mutationFn: (rule: SecurityRule) =>
+      apiRequest(`/api/v1/campaigns/${id}/security-rules/${rule.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: rule.name,
+          description: rule.description,
+          action: rule.action,
+          logic_operator: rule.logic_operator,
+          conditions: rule.conditions,
+          priority: rule.priority,
+          enabled: !rule.enabled,
+          denial_reason: rule.denial_reason,
+        }),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['campaign', id, 'security-rules'] }),
+    onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Unable to update rule'),
+  })
+
+  const deleteCampRuleMutation = useMutation({
+    mutationFn: (ruleId: string) =>
+      apiRequest(`/api/v1/campaigns/${id}/security-rules/${ruleId}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['campaign', id, 'security-rules'] })
+      toast.success('Campaign rule deleted')
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Unable to delete rule'),
   })
 
   const editForm = useForm<z.infer<typeof editSchema>>({
@@ -318,6 +375,7 @@ export default function CampaignDetailPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <TabsList>
             <TabsTrigger value="analytics">Traffic Analytics</TabsTrigger>
+            <TabsTrigger value="security">Security &amp; Access Control</TabsTrigger>
             <TabsTrigger value="installation">Installation</TabsTrigger>
           </TabsList>
           <div className="flex items-center gap-1.5" role="group" aria-label="Date range">
@@ -389,11 +447,142 @@ export default function CampaignDetailPage() {
             </CardContent>
           </Card>
 
-          <div className="grid gap-4 md:grid-cols-3">
-            <DimensionList title="Top Countries" items={stats?.countries ?? []} />
-            <DimensionList title="Devices" items={stats?.devices ?? []} />
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+            <DimensionList title="Top Countries (GeoIP)" items={stats?.countries ?? []} />
+            <DimensionList title="Devices (10 classes)" items={stats?.devices ?? []} />
             <DimensionList title="Browsers" items={stats?.browsers ?? []} />
+            <DimensionList title="IP Versions" items={stats?.ip_versions ?? []} />
           </div>
+
+          {stats?.security_summary && (
+            <div className="grid gap-4 sm:grid-cols-5">
+              <StatCard label="Bots Classified" value={stats.security_summary.bots.toLocaleString('en-US')} />
+              <StatCard label="Proxies Detected" value={stats.security_summary.proxies.toLocaleString('en-US')} />
+              <StatCard label="Empty User-Agent" value={stats.security_summary.empty_ua.toLocaleString('en-US')} />
+              <StatCard label="Suspicious UA" value={stats.security_summary.suspicious_ua.toLocaleString('en-US')} />
+              <StatCard label="Access Denied (403)" value={stats.security_summary.denied.toLocaleString('en-US')} />
+            </div>
+          )}
+        </TabsContent>
+
+        <TabsContent value="security" className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Campaign Access-Control Policies (AND / OR)</CardTitle>
+              <CardDescription>
+                Add transparent security rules for this campaign across device, GeoIP country, IPv4/IPv6, bot, proxy, empty UA, suspicious UA, and protected subdirectory paths. Global platform rules also appear below.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              <SecurityRuleBuilder
+                onSubmit={(payload) => createCampRuleMutation.mutate(payload)}
+                submitting={createCampRuleMutation.isPending}
+                submitLabel="Add Campaign Rule"
+              />
+
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Scope</TableHead>
+                    <TableHead>Rule</TableHead>
+                    <TableHead>Action</TableHead>
+                    <TableHead>Logic</TableHead>
+                    <TableHead>Enabled</TableHead>
+                    <TableHead className="text-right">Remove</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(securityRulesQuery.data ?? []).length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={6} className="text-center text-xs text-muted-foreground py-6">
+                        No security policy rules active for this campaign yet.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    securityRulesQuery.data?.map((rule) => {
+                      const isGlobal = !rule.campaign_id
+                      return (
+                        <TableRow key={rule.id}>
+                          <TableCell className="text-xs font-mono">{isGlobal ? 'Global' : 'Campaign'}</TableCell>
+                          <TableCell>
+                            <div className="text-xs font-medium text-foreground">{rule.name}</div>
+                            {rule.denial_reason && <div className="text-[11px] text-muted-foreground">{rule.denial_reason}</div>}
+                          </TableCell>
+                          <TableCell><StatusBadge status={rule.action} /></TableCell>
+                          <TableCell className="font-mono text-xs">{rule.logic_operator}</TableCell>
+                          <TableCell>
+                            <Switch
+                              checked={rule.enabled}
+                              disabled={isGlobal}
+                              onCheckedChange={() => toggleCampRuleMutation.mutate(rule)}
+                              aria-label={`Toggle ${rule.name}`}
+                            />
+                          </TableCell>
+                          <TableCell className="text-right">
+                            {!isGlobal && (
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                onClick={() => deleteCampRuleMutation.mutate(rule.id)}
+                                aria-label={`Delete ${rule.name}`}
+                              >
+                                <Trash2 className="h-4 w-4 text-destructive" aria-hidden="true" />
+                              </Button>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Recent Classified Requests &amp; Denials</CardTitle>
+              <CardDescription>Matched security rules, denial reasons, and classification signals (no raw IP addresses stored).</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Time</TableHead>
+                    <TableHead>Path</TableHead>
+                    <TableHead>Classification</TableHead>
+                    <TableHead>Decision / Rule</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(securityEventsQuery.data ?? []).length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={4} className="text-center text-xs text-muted-foreground py-6">
+                        No requests recorded yet.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    securityEventsQuery.data?.map((ev) => (
+                      <TableRow key={ev.id}>
+                        <TableCell className="text-xs text-muted-foreground whitespace-nowrap">{formatDateTime(ev.occurred_at)}</TableCell>
+                        <TableCell className="font-mono text-xs">{ev.request_path || '/'}</TableCell>
+                        <TableCell className="text-xs">
+                          <span className="uppercase font-mono">{ev.country || '—'}</span> · {ev.device} · {ev.ip_version}
+                          {ev.is_bot ? ' · Bot' : ''}
+                          {ev.is_proxy ? ' · Proxy' : ''}
+                          {ev.is_empty_ua ? ' · Empty UA' : ''}
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          <div className="font-medium">{ev.matched_rule_name || ev.kind}</div>
+                          {ev.denial_reason && <div className="text-[11px] text-muted-foreground">{ev.denial_reason}</div>}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
         </TabsContent>
 
         <TabsContent value="installation">

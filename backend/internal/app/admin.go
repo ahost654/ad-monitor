@@ -346,14 +346,24 @@ func (s *Service) WalletCounts(ctx context.Context) map[string]int {
 	return counts
 }
 
-// ImportIPList validates and inserts block or allow entries.
-func (s *Service) ImportIPList(ctx context.Context, actor uuid.UUID, listType, raw string) (map[string]int, error) {
-	if listType != "block" && listType != "allow" {
-		return nil, fail(422, "invalid_list", "List must be block or allow")
+func ipListTable(listType string) (string, error) {
+	switch listType {
+	case "block":
+		return "ip_blocklist", nil
+	case "allow":
+		return "ip_allowlist", nil
+	case "proxy":
+		return "ip_proxy_ranges", nil
+	default:
+		return "", fail(422, "invalid_list", "List must be block, allow, or proxy")
 	}
-	table := "ip_blocklist"
-	if listType == "allow" {
-		table = "ip_allowlist"
+}
+
+// ImportIPList validates and inserts block, allow, or proxy CIDR entries.
+func (s *Service) ImportIPList(ctx context.Context, actor uuid.UUID, listType, raw string) (map[string]int, error) {
+	table, err := ipListTable(listType)
+	if err != nil {
+		return nil, err
 	}
 	inserted, duplicates, invalid := 0, 0, 0
 	for _, line := range strings.Split(raw, "\n") {
@@ -386,11 +396,9 @@ func (s *Service) ImportIPList(ctx context.Context, actor uuid.UUID, listType, r
 
 // IPList returns one address list.
 func (s *Service) IPList(ctx context.Context, listType string) ([]map[string]any, error) {
-	table := "ip_blocklist"
-	if listType == "allow" {
-		table = "ip_allowlist"
-	} else if listType != "block" {
-		return nil, fail(422, "invalid_list", "List must be block or allow")
+	table, err := ipListTable(listType)
+	if err != nil {
+		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, fmt.Sprintf(`SELECT id, cidr::text, note, created_at FROM %s ORDER BY created_at DESC LIMIT 500`, table))
 	if err != nil {
@@ -439,11 +447,9 @@ func (s *Service) IPImportHistory(ctx context.Context) ([]map[string]any, error)
 
 // DeleteIP removes one list entry.
 func (s *Service) DeleteIP(ctx context.Context, actor, id uuid.UUID, listType string) error {
-	table := "ip_blocklist"
-	if listType == "allow" {
-		table = "ip_allowlist"
-	} else if listType != "block" {
-		return fail(422, "invalid_list", "List must be block or allow")
+	table, err := ipListTable(listType)
+	if err != nil {
+		return err
 	}
 	tag, err := s.pool.Exec(ctx, fmt.Sprintf(`DELETE FROM %s WHERE id = $1`, table), id)
 	if err != nil {

@@ -92,3 +92,12 @@ Global contract event polling (`/v1/contracts/{usdt}/events?limit=100`) cannot k
 Status: Accepted
 
 `installer/install.sh` supports interactive prompting for all configuration values (domain, TLS, admin bootstrap, SMTP mode, TronGrid key, optional treasury address, optional watch-only TRON addresses, and UFW firewall) plus an optional local Postfix + OpenDKIM send-only setup (`inet_interfaces = loopback-only`, `SMTP_HOST=127.0.0.1`, `SMTP_PORT=25`, `SMTP_FROM=no-reply@<domain>`, 2048-bit `atm._domainkey.<domain>` DKIM signing). Operators choosing self-hosted SMTP require unblocked outbound TCP/25 on their VPS plus DNS A, SPF, DKIM, DMARC, and PTR/rDNS records printed at the end of `install.sh`; otherwise an external SMTP relay is supported on port 587/465.
+
+## ADR-014 — Local GeoIP, 10-device classification, and transparent AND/OR access control
+
+Status: Accepted
+
+1. **Local GeoIP (`internal/geoip`)**: Country detection runs strictly in-process with zero runtime external network calls using an embedded collapsed RIR CIDR database (`data/geoip.csv.gz`) or an optional local `.mmdb`/`.csv` database configured via `GEOIP_DB_PATH`.
+2. **Orthogonal device and bot/proxy signals**: `netpolicy.ClassifyUserAgent` assigns every request to one of the 10 device types (`desktop`, `mobile`, `tablet`, `console`, `tv`, `car browser`, `smart display`, `camera`, `portable media player`, `unknown`), independent of generic bot detection, proxy header/CIDR detection, empty UA detection, and suspicious UA rule matching.
+3. **IPv6 neutrality & IPv4-mapped normalization**: `classifier.ClassifyIP` unmaps IPv4-mapped IPv6 addresses (`::ffff:x.x.x.x`) and treats IPv6 identically to IPv4 unless matched by an explicit configured rule or CIDR range.
+4. **Transparent 403 denial & false-positive appeals**: Security policy denials (`secpolicy`) return `access_denied: true` with matched rule/reason, incident UUID, and false-positive appeal link while leaving the 3-line PHP integration snippet unchanged and never substituting deceptive reviewer content.

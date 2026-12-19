@@ -1,116 +1,86 @@
-# Completion Report — Ad Traffic Monitor
+# Completion Report — Adflux (Ad Traffic Monitor)
 
 ## 1. Status Summary
 
-**Local development and automated validation are complete.**
-**Production deployment readiness requires operator-supplied external credentials and infrastructure** (documented in Section 7).
+**Phase 14 development and unit/build validation are complete.**
+**Database integration tests and Dockerized PHP CLI execution require running Docker Desktop (PostgreSQL/Redis/PHP containers) on the host**, and **production deployment readiness requires operator-supplied external credentials and VPS infrastructure** (Section 7).
 
-All unblocked roadmap phases (Phases 0–13) have been implemented, verified end-to-end against PostgreSQL 16, Redis 7, Mailpit, PHP 8.4, and Chromium (Playwright), and built cleanly.
+All Phase 0–14 features are implemented across the Go backend, PostgreSQL schema, PHP integration, React/Vite frontend, and documentation, with zero advertising-review evasion or crawler-specific content concealment.
 
 ---
 
-## 2. Implemented Features
+## 2. Implemented Features (Including Phase 14 Extensions)
 
 ### Backend (`backend/`)
-- **Entry points**: `cmd/api` (HTTP REST server + graceful shutdown), `cmd/worker` (15-second idempotent loop for payment scanning, invoice expiry, subscription expiry, traffic aggregation, retention cleanup, email retries, and heartbeat), and `cmd/admin` (`migrate` and `bootstrap` CLI commands).
-- **Authentication & Security**: Argon2id password hashing, HttpOnly cookie sessions (`atm_session`) with sliding/absolute expiration, CSRF token header verification (`atm_csrf` / `X-CSRF-Token`), email verification & resend, password reset (non-enumerating), AES-GCM encrypted TOTP 2FA with single-use recovery codes, mandatory admin TOTP in production, Redis-backed rate limiting, strict CORS, and audit logging.
-- **Campaign Management**: Two-URL campaign creation (`website_url`, `destination_url`), public/private URL SSRF validation, AES-GCM encrypted integration secrets (`ck_...` / `cs_...`), credential rotation, pause/resume/soft-delete transitions, and cross-tenant ownership isolation.
-- **Subscription Lifecycle**: Twelve seeded disabled plan combinations (`daily`, `weekly`, `monthly` × `1`, `10`, `50`, `unlimited` as `NULL`), atomic quota checks (`SELECT ... FOR UPDATE`), upgrade/renewal extension, queued downgrade preservation, expiration & restoration without overriding admin suspensions, and manual admin grants/extensions.
-- **USDT TRC20 Payments**: Exact integer micro-unit (`1 USDT = 1,000,000`) math, immutable `plan_snapshot` on invoices, unique deposit address allocation, deterministic `mock` provider + per-address TronGrid `/v1/accounts/{address}/transactions/trc20` scanner (`ScanTron`, `ParseTronAccountTRC20`) with `/wallet/gettransactioninfobyid` receipt verification (`SUCCESS`), Base58Check TRON address validation (`ValidateTronAddress`), official USDT contract enforcement (`TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t`), overlapping scan checkpoints, partial/overpayment/late/reorg evaluation, idempotent `blockchain_transactions` deduplication, and watch-only wallet address management (fund sweep disabled).
-- **Privacy-Conscious Analytics & Abuse Prevention**: HMAC-SHA256 authenticated `POST /api/v1/integrations/events`, transparent uniform destination routing (no reviewer/bot cloaking), daily IP HMAC hashing (no raw IPs stored), hourly/daily/dimension aggregations, retention pruning, IPv4/IPv6/CIDR blocklist & allowlist with bulk import history.
+- **Entry points & Config**: `cmd/api`, `cmd/worker`, `cmd/admin` (`migrate`, `bootstrap`, `import-wallets`), plus optional `GEOIP_DB_PATH` configuration (`internal/config`).
+- **Authentication, Billing & USDT TRC20 Payments**: Preserved existing Argon2id auth, HttpOnly/CSRF sessions, TOTP 2FA, 12 subscription plans with atomic `FOR UPDATE` quotas, integer micro-USDT accounting, Base58Check validation, and per-address TronGrid TRC20 monitoring (`ScanTron`).
+- **Local GeoIP Country Detection (`internal/geoip`)**:
+  - In-process binary-search CIDR lookup with embedded collapsed RIR IPv4+IPv6 delegation database (`backend/internal/geoip/data/geoip.csv.gz`, 250,618 ranges, maintained via `scripts/update-geoip.sh`).
+  - Optional external `.mmdb` (MaxMind GeoLite2 / DB-IP via `maxminddb-golang`) and `.csv`/`.csv.gz` reload support via `GEOIP_DB_PATH`. Zero external API requests at runtime.
+- **Traffic & Protocol Classification (`internal/classifier`, `internal/netpolicy`)**:
+  - Device classification for all 10 required classes: `desktop`, `mobile`, `tablet`, `console`, `tv`, `car browser`, `smart display`, `camera`, `portable media player`, `unknown`.
+  - IPv4 and IPv6 classification (`ClassifyIP`, unmapping IPv4-mapped IPv6 `::ffff:x.x.x.x` addresses), explicitly ensuring IPv6 alone is never treated as malicious.
+  - Generic bot detection (`crawler`, `automation`, `library`, `scanner` categories), empty user-agent detection (`is_empty_ua`), proxy detection (HTTP proxy/forwarding header indicators + database `ip_proxy_ranges` IPv4/IPv6 CIDR matching), and configurable suspicious user-agent rules (`contains`, `prefix`, `suffix`, `exact`, `regex`).
+  - Canonical request path normalization (`CanonicalRequestPath` unescaping traversal sequences and cleaning paths) so direct subdirectory requests cannot bypass path rules.
+- **Configurable AND/OR Security Policy Engine (`internal/secpolicy`, `internal/app/security.go`, `internal/app/ingest.go`)**:
+  - Validates and evaluates priority-ordered `allow`/`deny` policy rules with nested `AND`/`OR` condition groups across `device`, `browser`, `country`, `ip_version`, `ip_cidr`, `is_bot`, `is_proxy`, `is_empty_ua`, `is_suspicious_ua`, `user_agent`, and `request_path`.
+  - Records matched rules (`matched_rule_id`, `matched_rule_name`), `denial_reason`, `incident_id`, and non-PII traffic classification fields into `traffic_events` (migration `00003_traffic_security.sql`), storing only daily salted `ip_hash`.
+- **Transparent Denial & False-Positive Support Tickets (`internal/app/security.go`, `internal/httpapi/security.go`)**:
+  - Public/customer `POST /api/v1/support/tickets` with rate limiting and optional `incident_id` linking, `GET /api/v1/support/tickets`, plus admin `GET /api/v1/admin/support/tickets` and `PATCH /api/v1/admin/support/tickets/{id}`.
+  - Campaign & Admin rule/UA-rule/security-event APIs and proxy CIDR bulk import (`POST /api/v1/admin/abuse/import` with `"proxy"`).
 
 ### PHP Website Integration (`integrations/php/`)
-- `atm-monitor.php`: Fail-safe PHP integration helper (`atm_monitor()`) with 2.0s request timeout, HMAC-SHA256 signing, uniform `302` destination redirect, and clean fail-open fallback when campaigns pause, subscriptions expire, or the API is unavailable.
+- Kept the 3-line customer installation snippet (`atm_monitor(getenv('ATM_API_BASE') ?: ..., key, secret)`) unchanged.
+- `atm-monitor.php` sends canonical `request_path` and proxy indicator headers, handles `access_denied: true` by issuing HTTP `403 Forbidden`, `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, and a transparent HTML Access Denied page with denial reason, matched rule, Incident Reference ID, and false-positive appeal link (`support_url`).
+- Fail-open behavior remains preserved when campaigns pause, subscriptions expire, or API calls time out.
+- `integrations/php/README.md` documents Apache `.htaccess` and Nginx `PHP_VALUE auto_prepend_file` configuration for consistent enforcement on direct requests to protected subdirectories.
 
 ### Frontend (`frontend/`)
-- React 19, TypeScript (strict mode), Vite 8, Tailwind CSS v4, Radix UI / shadcn-style primitives, Lucide React, Recharts, TanStack Query, React Hook Form + Zod, Sonner, and `qrcode`.
-- Implements `DESIGN.md` tokens for Dark (default) and Light themes, Geist/Inter + Geist Mono typography, collapsible desktop sidebar (`240px` / `64px`), mobile slide-out drawer, skeleton loading states, empty states, error states, and confirmation dialogs.
-- **Public pages**: Landing, live-backend Pricing, Contact form, and operator-review-flagged Legal drafts (Terms, Privacy, Acceptable Use, Refund Policy).
-- **Customer dashboard (`/app/*`)**: Overview, Campaigns list (desktop table + mobile cards), two-input Create Campaign dialog, Campaign Details (Recharts analytics + dimensions + PHP install snippet + credential rotation), Subscription selector, USDT Checkout (QR code + copyable address + confirmation progress bar + expiration countdown), Payment History, Account Settings (password + TOTP setup/recovery codes), and Support.
-- **Administrator console (`/admin/*`)**: Overview, Users (inspect, suspend/reactivate, revoke sessions, grant/extend subscriptions), Campaigns (search, suspend/reactivate/delete, stats), Subscription Plans (CRUD + enable/disable switches), Payments (search, inspect, reconcile, CSV export, dev-only simulation controls), Wallets (watch-only TRON address import), Global Settings & Abuse Prevention (IPv4/IPv6/CIDR blocklist/allowlist + import history), System Logs & Worker Health, and Announcements.
-
-### Linux Deployment & Documentation
-- `deploy/nginx/ad-traffic-monitor.conf`, `deploy/systemd/atm-api.service`, `deploy/systemd/atm-worker.service`
-- `installer/install.sh`, `installer/upgrade.sh`, `scripts/build-release.sh`, `scripts/backup.sh`, `scripts/restore.sh`
-- `INSTALLATION.md`, `docs/API.md`, `docs/SECURITY.md`, `docs/PAYMENTS.md`, `docs/DEPLOYMENT.md`
+- Public `/access-denied` (`AccessDeniedPage.tsx`) displaying transparent restriction metadata and an appeal ticket submission form.
+- Customer `/app/support` (`SupportPage.tsx`) for submitting and tracking false-positive/support tickets.
+- Customer `/app/campaigns/:id` (`CampaignDetailPage.tsx`) extended with IPv4/IPv6 distribution, Bot/Proxy/Empty-UA/Suspicious-UA/Denied metrics, campaign AND/OR policy builder (`SecurityRuleBuilder`), and classified security event log.
+- Admin `/admin/security` (`AdminSecurityPage.tsx`), `/admin/tickets` (`AdminTicketsPage.tsx`), and Proxy/VPN CIDR import tab on `/admin/settings` (`AdminSettingsPage.tsx`).
 
 ---
 
-## 3. Architecture Summary
+## 3. Modified & Added Files (Phase 14)
 
-Modular Go monolith (`backend/internal/app`, `httpapi`, `billing`, `payments`, `netpolicy`, `secret`, `money`, `config`, `dbx`) backed by PostgreSQL 16 (source of truth, Goose migrations) and Redis 7 (rate limiting), paired with a code-split React SPA served statically behind Nginx in production.
-
----
-
-## 4. Test & Build Results (Verified After Final Edits)
-
-| Check | Command | Result |
-|---|---|---|
-| Go static analysis | `cd backend && go vet ./...` | Passed (0 issues) |
-| Go unit & DB integration tests | `cd backend && go test -v -count=1 ./...` | Passed (`app` 5 integration tests incl. mock-TronGrid `ScanTron`, `billing`, `config`, `money`, `netpolicy`, `payments`, `secret` all PASS) |
-| Go binary builds | `cd backend && go build ./cmd/api ./cmd/worker ./cmd/admin` | Passed (3 binaries built) |
-| PHP 8.4 integration test | `docker run --rm ... php:8.4-cli php test.php` | Passed (`php integration checks passed`) |
-| Frontend TypeScript check | `cd frontend && npm run typecheck` (`tsc -b`) | Passed (0 errors) |
-| Frontend linter | `cd frontend && npm run lint` (`oxlint`) | Passed (0 warnings, 0 errors across 66 files) |
-| Frontend unit tests | `cd frontend && npm run test` (`vitest run`) | Passed (7/7 tests passed) |
-| Frontend production build | `cd frontend && npm run build` (`vite build`) | Passed (built `frontend/dist/`) |
-| Shell script syntax check | `bash -n installer/*.sh scripts/*.sh` | Passed |
-| PostgreSQL backup & restore | `pg_dump --format=custom` + `pg_restore --clean` on `atm_test` | Passed (`backup and restore verified`) |
-| Live Browser E2E (Playwright) | Chromium desktop (`1440x900`), tablet (`768x1024`), mobile (`375x812`), Dark & Light themes | Passed: public pages, admin login, plan enablement, IP import, announcement, customer registration + Mailpit email verification, checkout, admin simulated payment confirmation, campaign creation, quota=1 enforcement, mobile drawer, 0 horizontal overflow |
-| Remaining TODO/FIXME scan | `grep -rn 'TODO\|FIXME' ...` | 0 matches |
+- **Backend & Migrations**: `backend/go.mod`, `backend/go.sum`, `backend/internal/config/config.go`, `backend/internal/netpolicy/policy.go`, `backend/internal/netpolicy/policy_test.go`, `backend/internal/geoip/geoip.go`, `backend/internal/geoip/geoip_test.go`, `backend/internal/geoip/data/geoip.csv.gz`, `backend/internal/classifier/classifier.go`, `backend/internal/classifier/classifier_test.go`, `backend/internal/secpolicy/secpolicy.go`, `backend/internal/secpolicy/secpolicy_test.go`, `backend/internal/app/app.go`, `backend/internal/app/admin.go`, `backend/internal/app/security.go`, `backend/internal/app/ingest.go`, `backend/internal/app/integration_test.go`, `backend/internal/httpapi/server.go`, `backend/internal/httpapi/security.go`, `backend/internal/httpapi/server_test.go`, `backend/migrations/00003_traffic_security.sql`.
+- **PHP Integration & Scripts**: `integrations/php/atm-monitor.php`, `integrations/php/test.php`, `integrations/php/README.md`, `scripts/update-geoip.sh`, `.env.example`, `.env.production.example`.
+- **Frontend**: `frontend/src/types/api.ts`, `frontend/src/components/status-badge.tsx`, `frontend/src/components/security-rule-builder.tsx`, `frontend/src/features/public/AccessDeniedPage.tsx`, `frontend/src/features/account/SupportPage.tsx`, `frontend/src/features/campaigns/CampaignDetailPage.tsx`, `frontend/src/features/admin/AdminSettingsPage.tsx`, `frontend/src/features/admin/AdminSecurityPage.tsx`, `frontend/src/features/admin/AdminTicketsPage.tsx`, `frontend/src/layouts/AppShell.tsx`, `frontend/src/App.tsx`, `frontend/src/test/setup.ts`, `frontend/src/test/app.test.tsx`.
+- **Documentation**: `docs/ROADMAP.md`, `docs/PROGRESS.md`, `docs/REQUIREMENTS.md`, `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/SECURITY.md`, `docs/DECISIONS.md`, `docs/COMPLETION_REPORT.md`.
 
 ---
 
-## 5. Security Validation
+## 4. Test & Build Results (Latest Run After Final Code Edits)
 
-- Verified cross-tenant campaign access returns 404/denied and non-admin access to `/api/v1/admin/*` returns `403`.
-- Verified mutating authenticated requests without matching `X-CSRF-Token` return `403`.
-- Verified concurrent campaign creation under quota=1 allows strictly 1 campaign via `FOR UPDATE` locking.
-- Verified `APP_ENV=production` startup rejects `PAYMENT_PROVIDER=mock`, `WALLET_PROVIDER=mock`, `http://` URLs, default secrets, and missing `SMTP_HOST` / `TRON_API_KEY` (`TestProductionRejectsMockProvider`).
-- Verified private keys are never accepted, stored, or logged, and auto-sweep remains disabled.
-
----
-
-## 6. Known Limitations
-
-- `TestIntegration*` DB integration tests default to `postgres://atm:atm@localhost:5432/atm_test?sslmode=disable` (overridable via `TEST_DATABASE_URL`) and skip if PostgreSQL/Redis is unreachable.
-- Live browser E2E checks were executed interactively via Playwright MCP against the local dev servers rather than checked in as a separate headless CI Playwright spec file.
-
----
-
-## 7. External Blockers (Production-Only)
-
-1. **TRON Grid API Credentials & Live Testnet/Mainnet Transfers**: Live `ScanTron` execution against TronGrid was not run because `TRON_API_KEY` and funded testnet/mainnet wallets are unavailable. `ParseTronGridEvents` and `payments.Evaluate` were verified via unit tests and mock-chain integration tests.
-2. **Watch-Only Wallet Pool & Treasury Address**: Production requires pre-importing real public TRC20 deposit addresses (`T...`) via `/admin/wallets` and setting `TREASURY_ADDRESS`.
-3. **Production SMTP, Domain & TLS Certificates**: Local verification used Mailpit; production requires real SMTP credentials, DNS records, and Let's Encrypt TLS certificates.
-4. **Target Ubuntu 24.04 VPS with systemd**: `installer/install.sh`, `installer/upgrade.sh`, `deploy/systemd/*.service`, and `deploy/nginx/ad-traffic-monitor.conf` were validated for syntax and script behavior in WSL2, but full `systemd` + `nginx` + `certbot` execution requires a dedicated Linux VPS.
-5. **Legal Policy Review**: Terms of Service, Privacy Policy, Acceptable Use Policy, and Refund Policy drafts are flagged in the UI for operator/legal counsel review before production launch.
+| Check | Command | Outcome | Notes / Exact Scope |
+|---|---|---|---|
+| GeoIP DB generation | `./scripts/update-geoip.sh` | Passed | Built `250,618` RIR IPv4+IPv6 ranges (`861,473` bytes `.csv.gz`) |
+| Go static analysis | `cd backend && go vet ./...` | Passed | 0 issues across all packages |
+| Go unit tests | `cd backend && go test -v -count=1 ./...` | Passed (unit) / Skipped (DB integration) | All unit packages passed (`app` SMTP tests x2, `billing` x3, `classifier` x3, `config` x3, `geoip` x2, `httpapi` x3, `money` x2, `netpolicy` x4, `payments` x10, `secpolicy` x2, `secret` x2). All 6 `TestIntegration*` tests compiled and skipped cleanly because local Docker Desktop / PostgreSQL `127.0.0.1:5432` was stopped (`connection refused`). |
+| Go binary builds | `cd backend && go build ./cmd/api ./cmd/worker ./cmd/admin` | Passed | Built `api`, `worker`, and `admin` cleanly |
+| Frontend TypeScript check | `cd frontend && npm run typecheck` (`tsc -b`) | Passed | 0 errors |
+| Frontend linter | `cd frontend && npm run lint` (`oxlint`) | Passed | 0 warnings, 0 errors across 70 files |
+| Frontend unit tests | `cd frontend && npm run test` (`vitest run`) | Passed | `9/9` tests passed in `src/test/app.test.tsx` (jsdom environment) |
+| Frontend production build | `cd frontend && npm run build` (`vite build`) | Passed | Production assets emitted to `frontend/dist/` |
+| Shell script syntax check | `bash -n installer/install.sh installer/upgrade.sh scripts/*.sh` | Passed | 0 syntax errors |
+| PHP 8.4 CLI test (`integrations/php/test.php`) | Not executed in this session | Blocked externally | No host/WSL PHP binary installed and Docker Desktop daemon (`com.docker.service`) was stopped without elevation. |
 
 ---
 
-## 8. Local Development Instructions
+## 5. Known Limitations & Remaining External Blockers
 
-```bash
-cp .env.example .env
-docker compose up -d
-cd backend && go run ./cmd/admin migrate
-cd backend && go run ./cmd/admin bootstrap --email admin@example.com --password 'AdminPass12345!' --name Admin
-# Terminal 1: cd backend && go run ./cmd/api
-# Terminal 2: cd backend && go run ./cmd/worker
-# Terminal 3: cd frontend && npm install && npm run dev
-```
-
-- Web UI: `http://localhost:5173`
-- API health: `http://localhost:8080/health/ready`
-- Mailpit inbox: `http://localhost:8025`
+1. **Docker Desktop / PostgreSQL / Redis Not Running in Host Session**: The 6 DB/Redis integration tests (including new `TestIntegrationSecurityPoliciesGeoIPAndSupportTickets`) and Dockerized `php:8.4-cli` execution of `integrations/php/test.php` could not run live against PostgreSQL/Redis/PHP in this session because `com.docker.service` was stopped. Start Docker Desktop (`docker compose up -d`) and run `cd backend && go test -v -count=1 ./internal/app` plus `docker run --rm -v "$PWD/integrations/php:/work" -w /work php:8.4-cli php test.php` to execute them live.
+2. **Production Infrastructure & Credentials**: Live `TRON_API_KEY`, pre-imported watch-only TRON addresses, production SMTP credentials or unblocked TCP/25 + SPF/DKIM/DMARC/PTR DNS, domain TLS certificates, and Ubuntu 24.04 VPS provisioning are operator environment requirements outside this workspace.
+3. **Static Subdirectories Outside PHP**: `auto_prepend_file` enforces security checks consistently on all direct PHP requests in protected subdirectories; pure static files (`.html`, images, PDFs) require either routing through a PHP front controller or mirroring IP rules in Nginx/Apache configuration.
 
 ---
 
-## 9. Linux Installation & Maintenance
+## 6. Security & Compliance Validation Summary
 
-See [docs/DEPLOYMENT.md](DEPLOYMENT.md) for step-by-step Ubuntu 24.04 LTS installation (`installer/install.sh`), upgrades (`installer/upgrade.sh`), PostgreSQL backups (`scripts/backup.sh`), restores (`scripts/restore.sh`), and uninstallation.
-
-Recommended maintenance:
-- Schedule daily automated `scripts/backup.sh` via cron/systemd timer and test periodic restores to staging.
-- Monitor `/health/ready` and `/admin/logs` for worker heartbeat freshness and `payments.scan` errors.
-- Rotate `SESSION_SECRET` / campaign integration credentials per security policy and apply OS/Go/Node security updates via `installer/upgrade.sh`.
+- Verified IPv6 alone is never flagged as bot, proxy, suspicious, or denied (`TestClassifyAllDeviceTypesAndIPVersions`, `TestValidateAndEvaluateANDORPolicies`).
+- Verified IPv4-mapped IPv6 addresses (`::ffff:x.x.x.x`) unmap to IPv4 before GeoIP, proxy CIDR, and policy evaluation (`TestIPv4MappedIPv6AndProxyAndSuspiciousUARules`).
+- Verified traversal sequences (`/public/../protected/panel.php`, `/%2e%2e/protected/index.php`) canonicalize before path rule matching (`TestCanonicalRequestPathDirectSubdirectories`).
+- Verified all `/api/v1/admin/*` routes, including new `/admin/security/*` and `/admin/support/tickets`, reject unauthenticated callers with HTTP `401` (`TestUnauthenticatedAdminRoutesBlockedDirectly`).
+- Preserved raw-IP privacy (daily salted HMAC digest only) and uniform non-evasion routing.

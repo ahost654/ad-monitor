@@ -14,6 +14,7 @@ import { PublicLayout } from '@/layouts/PublicLayout'
 const LandingPage = lazy(() => import('@/features/public/LandingPage'))
 const PricingPage = lazy(() => import('@/features/public/PricingPage'))
 const ContactPage = lazy(() => import('@/features/public/ContactPage'))
+const AccessDeniedPage = lazy(() => import('@/features/public/AccessDeniedPage'))
 const LegalPage = lazy(() => import('@/features/public/LegalPage'))
 
 const LoginPage = lazy(() => import('@/features/auth/LoginPage'))
@@ -38,6 +39,8 @@ const AdminPlansPage = lazy(() => import('@/features/admin/AdminPlansPage'))
 const AdminPaymentsPage = lazy(() => import('@/features/admin/AdminPaymentsPage'))
 const AdminWalletsPage = lazy(() => import('@/features/admin/AdminWalletsPage'))
 const AdminSettingsPage = lazy(() => import('@/features/admin/AdminSettingsPage'))
+const AdminSecurityPage = lazy(() => import('@/features/admin/AdminSecurityPage'))
+const AdminTicketsPage = lazy(() => import('@/features/admin/AdminTicketsPage'))
 const AdminLogsPage = lazy(() => import('@/features/admin/AdminLogsPage'))
 const AdminAnnouncementsPage = lazy(() => import('@/features/admin/AdminAnnouncementsPage'))
 
@@ -84,6 +87,7 @@ export function AppRoutes() {
           <Route path="/" element={<LandingPage />} />
           <Route path="/pricing" element={<PricingPage />} />
           <Route path="/contact" element={<ContactPage />} />
+          <Route path="/access-denied" element={<AccessDeniedPage />} />
           <Route path="/terms" element={<LegalPage kind="terms" />} />
           <Route path="/privacy" element={<LegalPage kind="privacy" />} />
           <Route path="/acceptable-use" element={<LegalPage kind="acceptable-use" />} />
@@ -130,6 +134,8 @@ export function AppRoutes() {
           <Route path="plans" element={<AdminPlansPage />} />
           <Route path="payments" element={<AdminPaymentsPage />} />
           <Route path="wallets" element={<AdminWalletsPage />} />
+          <Route path="security" element={<AdminSecurityPage />} />
+          <Route path="tickets" element={<AdminTicketsPage />} />
           <Route path="settings" element={<AdminSettingsPage />} />
           <Route path="logs" element={<AdminLogsPage />} />
           <Route path="announcements" element={<AdminAnnouncementsPage />} />

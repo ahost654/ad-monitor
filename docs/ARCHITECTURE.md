@@ -108,6 +108,9 @@ Use compatible stable dependency versions and commit dependency lockfiles.
     │   │   ├── subscriptions/
     │   │   ├── payments/
     │   │   ├── blockchain/
+    │   │   ├── classifier/
+    │   │   ├── geoip/
+    │   │   ├── secpolicy/
     │   │   ├── wallets/
     │   │   ├── security/
     │   │   ├── settings/
@@ -190,6 +193,10 @@ Primary tables:
 - blockchain_scan_checkpoints
 - ip_blocklist
 - ip_allowlist
+- ip_proxy_ranges
+- suspicious_ua_rules
+- security_rules
+- support_tickets
 - settings
 - announcements
 - audit_logs

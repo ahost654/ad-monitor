@@ -16,6 +16,7 @@ import (
 
 	"adtrafficmonitor/internal/billing"
 	"adtrafficmonitor/internal/config"
+	"adtrafficmonitor/internal/geoip"
 )
 
 const (
@@ -132,16 +133,37 @@ type Session struct {
 	User  User
 }
 
-// Service coordinates persistence, redis, and domain rules.
+// Service coordinates persistence, redis, GeoIP lookup, and domain rules.
 type Service struct {
-	cfg   config.Config
-	pool  *pgxpool.Pool
-	redis *redis.Client
-	log   *slog.Logger
+	cfg       config.Config
+	pool      *pgxpool.Pool
+	redis     *redis.Client
+	log       *slog.Logger
+	geoLookup geoip.Lookup
 }
 
 func New(cfg config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.Logger) *Service {
-	return &Service{cfg: cfg, pool: pool, redis: rdb, log: log}
+	lookup, err := geoip.Open(cfg.GeoIPDBPath)
+	if err != nil {
+		if log != nil {
+			log.Warn("geoip load failed; falling back to embedded database", "path", cfg.GeoIPDBPath, "error", err.Error())
+		}
+		lookup, _ = geoip.OpenEmbedded()
+	}
+	return &Service{cfg: cfg, pool: pool, redis: rdb, log: log, geoLookup: lookup}
+}
+
+// SetGeoLookup overrides the active local GeoIP database (primarily for tests).
+func (s *Service) SetGeoLookup(lookup geoip.Lookup) {
+	s.geoLookup = lookup
+}
+
+// GeoEntryCount returns the number of entries loaded in the local GeoIP database.
+func (s *Service) GeoEntryCount() int {
+	if s.geoLookup == nil {
+		return 0
+	}
+	return s.geoLookup.EntryCount()
 }
 
 func (s *Service) Config() config.Config { return s.cfg }

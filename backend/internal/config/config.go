@@ -42,6 +42,7 @@ type Config struct {
 	TrustedProxy     bool
 	CookieSecure     bool
 	MigrationsDir    string
+	GeoIPDBPath      string
 }
 
 // Load reads environment variables and an optional .env file without overriding
@@ -67,6 +68,7 @@ func Load() (Config, error) {
 		TronAPIKey:      os.Getenv("TRON_API_KEY"),
 		USDTContract:    getenv("USDT_CONTRACT", "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"),
 		MigrationsDir:   os.Getenv("MIGRATIONS_DIR"),
+		GeoIPDBPath:     os.Getenv("GEOIP_DB_PATH"),
 	}
 	port, err := strconv.Atoi(getenv("SMTP_PORT", "1025"))
 	if err != nil {

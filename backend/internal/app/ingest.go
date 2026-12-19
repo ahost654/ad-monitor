@@ -14,25 +14,37 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"adtrafficmonitor/internal/billing"
-	"adtrafficmonitor/internal/netpolicy"
+	"adtrafficmonitor/internal/classifier"
+	"adtrafficmonitor/internal/secpolicy"
 	"adtrafficmonitor/internal/secret"
 )
 
-// Decision is the integration response. Destination routing does not vary by client identity.
+// Decision is the integration response. Destination routing does not vary by client identity
+// and never conceals content from advertising reviewers.
 type Decision struct {
-	Redirect    bool   `json:"redirect"`
-	Destination string `json:"destination,omitempty"`
-	Reason      string `json:"reason"`
+	Redirect        bool               `json:"redirect"`
+	AccessDenied    bool               `json:"access_denied"`
+	Destination     string             `json:"destination,omitempty"`
+	Reason          string             `json:"reason"`
+	DenialReason    string             `json:"denial_reason,omitempty"`
+	MatchedRuleID   string             `json:"matched_rule_id,omitempty"`
+	MatchedRuleName string             `json:"matched_rule_name,omitempty"`
+	IncidentID      string             `json:"incident_id,omitempty"`
+	SupportURL      string             `json:"support_url,omitempty"`
+	Classification  *classifier.Result `json:"classification,omitempty"`
 }
 
 type ingestBody struct {
-	Type      string `json:"type"`
-	PageURL   string `json:"page_url"`
-	UserAgent string `json:"user_agent"`
-	Country   string `json:"country"`
+	Type        string            `json:"type"`
+	PageURL     string            `json:"page_url"`
+	RequestPath string            `json:"request_path"`
+	UserAgent   string            `json:"user_agent"`
+	Country     string            `json:"country"`
+	Headers     map[string]string `json:"headers,omitempty"`
 }
 
-// IngestEvent authenticates a customer integration and returns a transparent decision.
+// IngestEvent authenticates a customer integration, classifies traffic, evaluates
+// security policies uniformly, and returns a transparent decision.
 func (s *Service) IngestEvent(ctx context.Context, key, timestamp, signature string, body []byte, ip string) (Decision, error) {
 	unix, err := strconv.ParseInt(timestamp, 10, 64)
 	if err != nil || math.Abs(float64(time.Now().Unix()-unix)) > 300 {
@@ -40,13 +52,13 @@ func (s *Service) IngestEvent(ctx context.Context, key, timestamp, signature str
 	}
 	var campaignID uuid.UUID
 	var userID uuid.UUID
-	var enc, website, destination, campaignStatus, userStatus string
+	var enc, publicID, website, destination, campaignStatus, userStatus string
 	err = s.pool.QueryRow(ctx, `
-		SELECT c.id, c.user_id, cred.secret_encrypted, c.website_url, c.destination_url, c.status, u.status
+		SELECT c.id, c.user_id, cred.secret_encrypted, c.public_id, c.website_url, c.destination_url, c.status, u.status
 		FROM campaign_credentials cred
 		JOIN campaigns c ON c.id = cred.campaign_id
 		JOIN users u ON u.id = c.user_id
-		WHERE cred.key_id = $1`, key).Scan(&campaignID, &userID, &enc, &website, &destination, &campaignStatus, &userStatus)
+		WHERE cred.key_id = $1`, key).Scan(&campaignID, &userID, &enc, &publicID, &website, &destination, &campaignStatus, &userStatus)
 	if err != nil {
 		return Decision{Reason: "unauthorized"}, fail(401, "unauthorized", "Integration signature is invalid")
 	}
@@ -56,7 +68,20 @@ func (s *Service) IngestEvent(ctx context.Context, key, timestamp, signature str
 	}
 	limit := s.settingInt(ctx, "integration_rate_limit", 120)
 	if err := s.allow(ctx, "integration:"+campaignID.String(), limit, time.Minute); err != nil {
-		return Decision{Reason: "rate_limited"}, nil
+		incidentID := uuid.New()
+		denialReason := "Integration request rate limit exceeded"
+		reqPath := "/"
+		var p ingestBody
+		if json.Unmarshal(body, &p) == nil {
+			reqPath = classifier.CanonicalRequestPath(p.PageURL, p.RequestPath)
+		}
+		return Decision{
+			AccessDenied: true,
+			Reason:       "rate_limited",
+			DenialReason: denialReason,
+			IncidentID:   incidentID.String(),
+			SupportURL:   buildSupportURL(s.cfg.AppURL, incidentID.String(), publicID, "rate_limited", "", reqPath),
+		}, nil
 	}
 	var payload ingestBody
 	_ = json.Unmarshal(body, &payload)
@@ -67,48 +92,118 @@ func (s *Service) IngestEvent(ctx context.Context, key, timestamp, signature str
 			return Decision{Reason: "origin"}, nil
 		}
 	}
+
+	var geoFn func(netip.Addr) string
+	if s.geoLookup != nil {
+		geoFn = s.geoLookup.Country
+	}
+	proxyRanges := s.proxyPrefixes(ctx)
+	uaRules := s.activeSuspiciousUARules(ctx)
+	cls := classifier.Classify(
+		ip,
+		payload.UserAgent,
+		payload.Country,
+		geoFn,
+		proxyRanges,
+		uaRules,
+		payload.Headers,
+		payload.PageURL,
+		payload.RequestPath,
+	)
+
 	var subStatus string
 	var subExpires time.Time
 	hasSub := s.pool.QueryRow(ctx, `
 		SELECT status, expires_at FROM subscriptions
 		WHERE user_id = $1 AND status IN ('active', 'suspended')
 		ORDER BY created_at DESC LIMIT 1`, userID).Scan(&subStatus, &subExpires) == nil
-	blocked := s.addressBlocked(ctx, ip)
-	redirect, reason := billing.DecideAccess(userStatus, campaignStatus, subStatus, subExpires, hasSub, blocked, time.Now().UTC())
-	device, browser := netpolicy.ClassifyUserAgent(payload.UserAgent)
-	country := strings.ToUpper(payload.Country)
-	if len(country) != 2 {
-		country = ""
+
+	allowedByIP, blockedByIP := s.checkIPLists(ctx, cls.NormalizedIP)
+	redirect, reason := billing.DecideAccess(userStatus, campaignStatus, subStatus, subExpires, hasSub, blockedByIP, time.Now().UTC())
+
+	var matchedRuleID *uuid.UUID
+	var matchedRuleIDStr, matchedRuleName, denialReason string
+	var accessDenied bool
+
+	// Security policies evaluate consistently on active subscriptions/campaigns unless explicitly
+	// bypassed by the global IP allowlist (IP blocklist already sets blockedByIP=true).
+	if reason == "blocked" {
+		accessDenied = true
+		denialReason = "Visitor IP matched global blocklist"
+		matchedRuleName = "Global IP Blocklist"
+	} else if redirect && !allowedByIP {
+		var parsedAddr netip.Addr
+		if cls.NormalizedIP != "" {
+			parsedAddr, _ = netip.ParseAddr(cls.NormalizedIP)
+		}
+		rules := s.activeSecurityRules(ctx, campaignID)
+		eval := secpolicy.Evaluate(rules, cls, payload.UserAgent, parsedAddr)
+		if eval.Matched {
+			if rid, err := uuid.Parse(eval.RuleID); err == nil {
+				matchedRuleID = &rid
+			}
+			matchedRuleIDStr = eval.RuleID
+			matchedRuleName = eval.RuleName
+			if eval.Action == "deny" {
+				redirect = false
+				accessDenied = true
+				reason = "policy_denied"
+				denialReason = eval.DenialReason
+			}
+		}
 	}
+
 	kind := "visit"
-	if reason == "blocked" || reason == "rate_limited" {
+	if accessDenied || reason == "blocked" || reason == "rate_limited" {
 		kind = "blocked"
 	} else if redirect {
 		kind = "destination"
 	}
+
+	incidentID := uuid.New()
 	_, _ = s.pool.Exec(ctx, `
-		INSERT INTO traffic_events (campaign_id, kind, country, device, browser, ip_hash)
-		VALUES ($1, $2, $3, $4, $5, $6)`, campaignID, kind, country, device, browser, s.ipHash(ip))
-	decision := Decision{Redirect: redirect, Reason: reason}
+		INSERT INTO traffic_events (
+			incident_id, campaign_id, kind, country, device, browser, ip_hash,
+			ip_version, is_bot, is_proxy, is_empty_ua, is_suspicious_ua, request_path,
+			matched_rule_id, matched_rule_name, denial_reason
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+		incidentID, campaignID, kind, cls.Country, cls.Device, cls.Browser, s.ipHash(cls.NormalizedIP),
+		cls.IPVersion, cls.IsBot, cls.IsProxy, cls.IsEmptyUA, cls.IsSuspiciousUA, cls.RequestPath,
+		matchedRuleID, matchedRuleName, denialReason,
+	)
+
+	decision := Decision{
+		Redirect:        redirect,
+		AccessDenied:    accessDenied,
+		Reason:          reason,
+		DenialReason:    denialReason,
+		MatchedRuleID:   matchedRuleIDStr,
+		MatchedRuleName: matchedRuleName,
+		IncidentID:      incidentID.String(),
+		Classification:  &cls,
+	}
+	if accessDenied {
+		decision.SupportURL = buildSupportURL(s.cfg.AppURL, incidentID.String(), publicID, denialReason, matchedRuleName, cls.RequestPath)
+	}
 	if redirect {
 		decision.Destination = destination
 	}
 	return decision, nil
 }
 
-func (s *Service) addressBlocked(ctx context.Context, ip string) bool {
+func (s *Service) checkIPLists(ctx context.Context, ip string) (allowed bool, blocked bool) {
 	addr, err := netip.ParseAddr(ip)
 	if err != nil {
-		return false
+		return false, false
 	}
-	var allowed bool
+	addr = addr.Unmap()
 	_ = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM ip_allowlist WHERE cidr >>= $1::inet)`, addr.String()).Scan(&allowed)
 	if allowed {
-		return false
+		return true, false
 	}
-	var blocked bool
 	_ = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM ip_blocklist WHERE cidr >>= $1::inet)`, addr.String()).Scan(&blocked)
-	return blocked
+	return false, blocked
 }
 
 // AggregateTraffic folds raw events into hourly, daily, and dimension stats.
@@ -122,8 +217,8 @@ func (s *Service) AggregateTraffic(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO campaign_hourly_stats (campaign_id, bucket, visits, destination_visits, blocked)
 			SELECT campaign_id, date_trunc('hour', occurred_at),
-			       count(*) FILTER (WHERE kind IN ('visit', 'destination') AND device <> 'bot'),
-			       count(*) FILTER (WHERE kind = 'destination' AND device <> 'bot'),
+			       count(*) FILTER (WHERE kind IN ('visit', 'destination') AND NOT is_bot AND device <> 'bot'),
+			       count(*) FILTER (WHERE kind = 'destination' AND NOT is_bot AND device <> 'bot'),
 			       count(*) FILTER (WHERE kind = 'blocked')
 			FROM agg_batch GROUP BY 1, 2
 			ON CONFLICT (campaign_id, bucket) DO UPDATE
@@ -135,8 +230,8 @@ func (s *Service) AggregateTraffic(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO campaign_daily_stats (campaign_id, bucket, visits, destination_visits, blocked)
 			SELECT campaign_id, occurred_at::date,
-			       count(*) FILTER (WHERE kind IN ('visit', 'destination') AND device <> 'bot'),
-			       count(*) FILTER (WHERE kind = 'destination' AND device <> 'bot'),
+			       count(*) FILTER (WHERE kind IN ('visit', 'destination') AND NOT is_bot AND device <> 'bot'),
+			       count(*) FILTER (WHERE kind = 'destination' AND NOT is_bot AND device <> 'bot'),
 			       count(*) FILTER (WHERE kind = 'blocked')
 			FROM agg_batch GROUP BY 1, 2
 			ON CONFLICT (campaign_id, bucket) DO UPDATE
@@ -149,11 +244,13 @@ func (s *Service) AggregateTraffic(ctx context.Context) error {
 			INSERT INTO campaign_dimension_daily (campaign_id, bucket, dimension, value, visits)
 			SELECT campaign_id, occurred_at::date, dimension, value, count(*)
 			FROM (
-				SELECT campaign_id, occurred_at, 'country' AS dimension, country AS value FROM agg_batch WHERE country <> '' AND device <> 'bot' AND kind IN ('visit', 'destination')
+				SELECT campaign_id, occurred_at, 'country' AS dimension, country AS value FROM agg_batch WHERE country <> '' AND NOT is_bot AND device <> 'bot' AND kind IN ('visit', 'destination')
 				UNION ALL
-				SELECT campaign_id, occurred_at, 'device', device FROM agg_batch WHERE device <> '' AND device <> 'bot' AND kind IN ('visit', 'destination')
+				SELECT campaign_id, occurred_at, 'device', device FROM agg_batch WHERE device <> '' AND NOT is_bot AND device <> 'bot' AND kind IN ('visit', 'destination')
 				UNION ALL
-				SELECT campaign_id, occurred_at, 'browser', browser FROM agg_batch WHERE browser <> '' AND device <> 'bot' AND kind IN ('visit', 'destination')
+				SELECT campaign_id, occurred_at, 'browser', browser FROM agg_batch WHERE browser <> '' AND NOT is_bot AND device <> 'bot' AND kind IN ('visit', 'destination')
+				UNION ALL
+				SELECT campaign_id, occurred_at, 'ip_version', ip_version FROM agg_batch WHERE ip_version <> '' AND NOT is_bot AND device <> 'bot' AND kind IN ('visit', 'destination')
 			) dims
 			GROUP BY 1, 2, 3, 4
 			ON CONFLICT (campaign_id, bucket, dimension, value) DO UPDATE
@@ -206,12 +303,31 @@ func (s *Service) statsFor(ctx context.Context, id uuid.UUID, from, to time.Time
 		SELECT to_char(bucket AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:00:00"Z"'), visits, destination_visits
 		FROM campaign_hourly_stats
 		WHERE campaign_id = $1 AND bucket >= $2 AND bucket <= $3 ORDER BY bucket`, id, from, to)
+	var bots, proxies, emptyUA, suspiciousUA, deniedEvents int64
+	_ = s.pool.QueryRow(ctx, `
+		SELECT
+			count(*) FILTER (WHERE is_bot),
+			count(*) FILTER (WHERE is_proxy),
+			count(*) FILTER (WHERE is_empty_ua),
+			count(*) FILTER (WHERE is_suspicious_ua),
+			count(*) FILTER (WHERE kind = 'blocked')
+		FROM traffic_events
+		WHERE campaign_id = $1 AND occurred_at::date >= $2::date AND occurred_at::date <= $3::date`,
+		id, from, to).Scan(&bots, &proxies, &emptyUA, &suspiciousUA, &deniedEvents)
 	return map[string]any{
 		"visits": visits, "destination_visits": destinations, "blocked": blocked,
 		"daily": daily, "hourly": hourly,
-		"countries": s.dims(ctx, id, from, to, "country"),
-		"devices":   s.dims(ctx, id, from, to, "device"),
-		"browsers":  s.dims(ctx, id, from, to, "browser"),
+		"countries":   s.dims(ctx, id, from, to, "country"),
+		"devices":     s.dims(ctx, id, from, to, "device"),
+		"browsers":    s.dims(ctx, id, from, to, "browser"),
+		"ip_versions": s.dims(ctx, id, from, to, "ip_version"),
+		"security_summary": map[string]int64{
+			"bots":          bots,
+			"proxies":       proxies,
+			"empty_ua":      emptyUA,
+			"suspicious_ua": suspiciousUA,
+			"denied":        deniedEvents,
+		},
 	}, nil
 }
 
@@ -281,13 +397,13 @@ func (s *Service) CustomerOverview(ctx context.Context, userID uuid.UUID) (map[s
 		}
 	}
 	return map[string]any{
-		"subscription": sub,
-		"campaigns_total": total,
+		"subscription":     sub,
+		"campaigns_total":  total,
 		"campaigns_active": active,
-		"visits": visits,
-		"capacity": capacity,
-		"remaining": remaining,
+		"visits":           visits,
+		"capacity":         capacity,
+		"remaining":        remaining,
 		"recent_campaigns": campaigns,
-		"announcements": announcements,
+		"announcements":    announcements,
 	}, nil
 }

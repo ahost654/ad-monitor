@@ -30,6 +30,12 @@ const STATUS_MAP: Record<string, { label: string; variant: StatusVariant; icon: 
   available: { label: 'Available', variant: 'success', icon: CheckCircle2 },
   assigned: { label: 'Assigned', variant: 'info', icon: Clock },
   retired: { label: 'Retired', variant: 'secondary', icon: Ban },
+  allow: { label: 'Allow', variant: 'success', icon: CheckCircle2 },
+  deny: { label: 'Deny', variant: 'destructive', icon: Ban },
+  open: { label: 'Open', variant: 'warning', icon: AlertTriangle },
+  investigating: { label: 'Investigating', variant: 'info', icon: RefreshCw },
+  resolved: { label: 'Resolved', variant: 'success', icon: CheckCircle2 },
+  dismissed: { label: 'Dismissed', variant: 'secondary', icon: XCircle },
 }
 
 export function StatusBadge({ status, label }: { status: string; label?: string }) {
