@@ -862,3 +862,85 @@ func TestIntegrationGlobalBotProtectionAndVerifiedCrawlers(t *testing.T) {
 		t.Fatalf("expected recorded security events, got %d (%v)", len(evList), err)
 	}
 }
+
+func TestIntegrationSeededDefaultSecurityPolicies(t *testing.T) {
+	svc, _, pool, _ := setupIntegration(t)
+	ctx := context.Background()
+
+	admin, err := svc.BootstrapAdmin(ctx, "admin@example.com", "AdminPass12345!", "Root Admin")
+	if err != nil {
+		t.Fatalf("bootstrap admin: %v", err)
+	}
+
+	rules, err := svc.ListSecurityRules(ctx, nil)
+	if err != nil {
+		t.Fatalf("list security rules: %v", err)
+	}
+	if len(rules) != 8 {
+		t.Fatalf("expected 8 seeded default policy templates, got %d", len(rules))
+	}
+	for _, r := range rules {
+		if r.CampaignID != nil || r.Enabled || r.Action != "deny" {
+			t.Fatalf("expected disabled global deny template, got %+v", r)
+		}
+	}
+
+	// Verify existing customer visitor traffic is unaffected while templates remain disabled.
+	u := createVerifiedUser(t, svc, pool, "tplowner@example.com")
+	if err := svc.GrantSubscription(ctx, admin.ID, u.ID, planIDByCode(t, pool, "daily_1")); err != nil {
+		t.Fatalf("grant sub: %v", err)
+	}
+	camp, sec, err := svc.CreateCampaign(ctx, u.ID, "https://example.com", "https://dest.example.com")
+	if err != nil {
+		t.Fatalf("create campaign: %v", err)
+	}
+	inst, _ := svc.IntegrationInstructions(ctx, u.ID, camp.ID)
+	keyID := inst["key_id"].(string)
+
+	send := func(ip, ua string) app.Decision {
+		body, _ := json.Marshal(map[string]string{
+			"type":       "visit",
+			"page_url":   "https://example.com/",
+			"user_agent": ua,
+		})
+		ts := fmt.Sprintf("%d", time.Now().Unix())
+		sig := secret.SignHMAC(sec, ts+"."+string(body))
+		dec, err := svc.IngestEvent(ctx, keyID, ts, sig, body, ip)
+		if err != nil {
+			t.Fatalf("ingest: %v", err)
+		}
+		return dec
+	}
+
+	// Clean desktop US IPv6 visitor succeeds while regional/device templates are disabled.
+	okDec := send("2001:4860:4860::8888", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0")
+	if !okDec.Redirect || okDec.AccessDenied {
+		t.Fatalf("expected disabled templates to allow desktop visitor, got %+v", okDec)
+	}
+
+	// Verified Googlebot still identified and exempted from global bot protection.
+	botDec := send("66.249.66.1", "Mozilla/5.0 (compatible; Googlebot/2.1)")
+	if !botDec.Redirect || botDec.AccessDenied || botDec.Classification == nil || !botDec.Classification.CrawlerVerified {
+		t.Fatalf("expected verified Googlebot permitted, got %+v", botDec)
+	}
+
+	// Enable and edit the "Missing User-Agent" seeded template via SaveSecurityRule.
+	var missingRule app.SecurityRuleRecord
+	for _, r := range rules {
+		if r.Name == "Missing User-Agent" {
+			missingRule = r
+			break
+		}
+	}
+	missingRule.Enabled = true
+	missingRule.DenialReason = "Custom empty UA denial message"
+	updated, err := svc.SaveSecurityRule(ctx, admin.ID, &missingRule.ID, missingRule)
+	if err != nil || !updated.Enabled {
+		t.Fatalf("failed enabling/editing seeded template: %+v (%v)", updated, err)
+	}
+
+	emptyUADec := send("2001:4860:4860::8888", "")
+	if emptyUADec.Redirect || !emptyUADec.AccessDenied || emptyUADec.MatchedRuleName != "Missing User-Agent" {
+		t.Fatalf("expected edited Missing User-Agent rule to block empty UA, got %+v", emptyUADec)
+	}
+}

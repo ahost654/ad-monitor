@@ -2,13 +2,32 @@
 
 ## Project Status
 
-Status: **Phase 15 Complete (`P15-BOT-PROTECTION`)** — Default global bot protection (HTTP 403), verified IP-ownership crawler exemptions for Google and Facebook, corrected PHP visitor IP collection + Go trusted-proxy handling, and automated unit/integration tests are implemented and verified.
+Status: **Phase 16 Complete (`P16-DEFAULT-POLICIES`)** — Seeded 8 disabled, editable global security policy templates (`00005_default_security_policies.sql`) with fixed UUIDs, idempotent inserts, reversible Down migration, full edit support in `Admin → Security & Bots`, and automated unit/integration tests.
 
-Current phase: Phase 15 — Global Bot Protection & Verified Crawler Exemptions (Complete)
+Current phase: Phase 16 — Seeded Global Security Policy Templates (Complete)
 
-Current task ID: P15-BOT-PROTECTION (Done)
+Current task ID: P16-DEFAULT-POLICIES (Done)
 
-Latest verified Git checkpoint: pending commit below (`01b1341` parent)
+Latest verified Git checkpoint: pending commit below (`6747cbb` parent)
+
+## Phase 16 Summary
+
+1. Created `backend/migrations/00005_default_security_policies.sql` (migrations `00001`–`00004` untouched) seeding all 8 disabled (`enabled = false`), global (`campaign_id = NULL`), editable deny policy templates (`00000000-0000-4000-8000-000000000101`..`108`) with idempotent `ON CONFLICT (id) DO NOTHING` and reversible `-- +goose Down` cleanup:
+   - `Unsupported Device` (`device NOT IN mobile, tablet`, AND, priority `100`)
+   - `India Service Availability` (`country NEQ IN`, AND, priority `110`)
+   - `Missing User-Agent` (`is_empty_ua EQ true`, AND, priority `120`)
+   - `Suspicious User-Agent` (`is_suspicious_ua EQ true`, AND, priority `130`)
+   - `Proxy Restriction` (`is_proxy EQ true`, AND, priority `140`)
+   - `Suspicious Proxy Request` (`is_proxy EQ true; is_suspicious_ua EQ true`, AND, priority `150`)
+   - `Unidentified Proxy Request` (`is_proxy EQ true; is_empty_ua EQ true`, AND, priority `160`)
+   - `Suspicious Client` (`is_suspicious_ua EQ true; is_empty_ua EQ true`, OR, priority `170`)
+2. Extended `SecurityRuleBuilder` (`initialRule` pre-fill + `onCancel`) and `AdminSecurityPage` (inline condition summary + Edit dialog) so every seeded policy is visible and editable in `Admin → Security & Bots`.
+3. Added `TestDefaultSecurityPoliciesMigrationAndBehavior` (`secpolicy`), `TestIntegrationSeededDefaultSecurityPolicies` (`app`), and `SecurityRuleBuilder` edit pre-fill unit tests (`app.test.tsx`); updated `SECURITY.md`, `DECISIONS.md` (ADR-016), `ROADMAP.md`, and `COMPLETION_REPORT.md`.
+
+## Previous Completed Milestones (Commits)
+- `6747cbb` — `feat: add global bot protection, IP-verified Google/Facebook crawler exemptions, and trusted-proxy IP resolution` (Phase 15)
+- `01b1341` — `fix: ensure upgrade.sh includes Go PATH, permissions, and frontend copy`
+- `c21ea42` — `feat: add traffic classification, local GeoIP, bot/proxy protection, and transparent access control` (Phase 14)
 
 ## Phase 15 Summary
 

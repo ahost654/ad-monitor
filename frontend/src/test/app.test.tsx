@@ -94,4 +94,36 @@ describe('DESIGN.md component requirements', () => {
     expect(onSubmit.mock.calls[0][0].name).toBe('Protect Admin Subdir')
     expect(onSubmit.mock.calls[0][0].conditions.operator).toBe('AND')
   })
+
+  it('pre-fills and submits edited seeded security policy templates', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    render(
+      <SecurityRuleBuilder
+        initialRule={{
+          id: '00000000-0000-4000-8000-000000000101',
+          name: 'Unsupported Device',
+          description: 'Template rule',
+          action: 'deny',
+          logic_operator: 'AND',
+          conditions: {
+            operator: 'AND',
+            conditions: [{ field: 'device', operator: 'not_in', values: ['mobile', 'tablet'] }],
+          },
+          priority: 100,
+          enabled: false,
+          denial_reason: 'Restricted device',
+          created_at: '2026-12-21T00:00:00Z',
+          updated_at: '2026-12-21T00:00:00Z',
+        }}
+        onSubmit={onSubmit}
+        submitLabel="Save Policy Changes"
+      />,
+    )
+    expect(screen.getByLabelText('Rule Name')).toHaveValue('Unsupported Device')
+    expect(screen.getByLabelText('Condition value')).toHaveValue('mobile, tablet')
+    await user.click(screen.getByRole('button', { name: /Save Policy Changes/i }))
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit.mock.calls[0][0].conditions.conditions[0].values).toEqual(['mobile', 'tablet'])
+  })
 })

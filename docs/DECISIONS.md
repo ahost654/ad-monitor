@@ -110,3 +110,19 @@ Status: Accepted
 2. **Verified crawler IP ownership only**: `internal/crawlers` verifies Google crawlers strictly against Google's published `common-crawlers.json` + `special-crawlers.json` CIDR allocations (plus optional FCrDNS `*.googlebot.com` / `*.google.com`) and Facebook/Meta crawlers against Meta AS32934 announced prefixes (plus optional FCrDNS `*.fbsv.net` / `*.tfbnw.net` / `*.facebook.com`). Cross-provider spoofing (Google UA on Meta IP or vice versa) and User-Agent-only spoofing are rejected.
 3. **Remaining checks & consistent content**: Exempted crawlers bypass only the default bot block; they still evaluate IP blocklists, campaign/subscription eligibility, and all active `security_rules`. Every permitted visitor (human or verified crawler) receives the identical destination or fallback response.
 4. **Anti-spoofing IP resolution**: `chi/middleware.RealIP` is removed from `httpapi` in favor of `netpolicy.ResolveClientIP`, and `atm-monitor.php` resolves `visitor_ip` right-to-left only when `REMOTE_ADDR` is a trusted proxy, passing the HMAC-signed `visitor_ip` in the integration payload.
+
+## ADR-016 — Seeded disabled global security policy templates
+
+Status: Accepted
+
+Migration `00005_default_security_policies.sql` seeds 8 global (`campaign_id IS NULL`), disabled (`enabled = false`), editable policy templates with fixed deterministic UUIDs (`00000000-0000-4000-8000-000000000101` through `...0108`) using `ON CONFLICT (id) DO NOTHING`:
+- `Unsupported Device` (`device NOT IN mobile, tablet`, AND, priority `100`)
+- `India Service Availability` (`country NEQ IN`, AND, priority `110`)
+- `Missing User-Agent` (`is_empty_ua EQ true`, AND, priority `120`)
+- `Suspicious User-Agent` (`is_suspicious_ua EQ true`, AND, priority `130`)
+- `Proxy Restriction` (`is_proxy EQ true`, AND, priority `140`)
+- `Suspicious Proxy Request` (`is_proxy EQ true; is_suspicious_ua EQ true`, AND, priority `150`)
+- `Unidentified Proxy Request` (`is_proxy EQ true; is_empty_ua EQ true`, AND, priority `160`)
+- `Suspicious Client` (`is_suspicious_ua EQ true; is_empty_ua EQ true`, OR, priority `170`)
+
+Leaving all 8 disabled preserves existing customer campaigns and bot-protection defaults (`00004_global_bot_protection.sql`) without duplicating bot rules or blocking IPv6-only traffic. Administrators can inspect, edit, toggle, or delete each template in `Admin → Security & Bots`.

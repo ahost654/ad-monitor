@@ -2,10 +2,10 @@
 
 ## 1. Status Summary
 
-**Phase 15 development and unit/build validation are complete.**
+**Phase 16 development and unit/build validation are complete.**
 **Database integration tests and Dockerized PHP CLI execution require running Docker Desktop (PostgreSQL/Redis/PHP containers) on the host**, and **production deployment readiness requires operator-supplied external credentials and VPS infrastructure** (Section 5).
 
-All Phase 0–15 features are implemented across the Go backend, PostgreSQL schema, PHP integration, React/Vite frontend, and documentation, with default global bot protection, IP-verified Google/Facebook crawler exemptions, and zero advertising-review evasion or crawler-specific content concealment.
+All Phase 0–16 features are implemented across the Go backend, PostgreSQL schema, PHP integration, React/Vite frontend, and documentation, with default global bot protection, IP-verified Google/Facebook crawler exemptions, seeded editable global policy templates, and zero advertising-review evasion or crawler-specific content concealment.
 
 ---
 
@@ -22,9 +22,10 @@ All Phase 0–15 features are implemented across the Go backend, PostgreSQL sche
   - IPv4 and IPv6 classification (`ClassifyIP`, unmapping IPv4-mapped IPv6 `::ffff:x.x.x.x` addresses), explicitly ensuring IPv6 alone is never treated as malicious.
   - Generic bot detection (`crawler`, `automation`, `library`, `scanner` categories), empty user-agent detection (`is_empty_ua`), proxy detection (HTTP proxy/forwarding header indicators + database `ip_proxy_ranges` IPv4/IPv6 CIDR matching), and configurable suspicious user-agent rules (`contains`, `prefix`, `suffix`, `exact`, `regex`).
   - Canonical request path normalization (`CanonicalRequestPath` unescaping traversal sequences and cleaning paths) so direct subdirectory requests cannot bypass path rules.
-- **Configurable AND/OR Security Policy Engine (`internal/secpolicy`, `internal/app/security.go`, `internal/app/ingest.go`)**:
-  - Validates and evaluates priority-ordered `allow`/`deny` policy rules with nested `AND`/`OR` condition groups across `device`, `browser`, `country`, `ip_version`, `ip_cidr`, `is_bot`, `is_proxy`, `is_empty_ua`, `is_suspicious_ua`, `user_agent`, and `request_path`.
-  - Records matched rules (`matched_rule_id`, `matched_rule_name`), `denial_reason`, `incident_id`, and non-PII traffic classification fields into `traffic_events` (migration `00003_traffic_security.sql`), storing only daily salted `ip_hash`.
+- **Configurable AND/OR Security Policy Engine & Seeded Templates (`internal/secpolicy`, `00005_default_security_policies.sql`, `internal/app/security.go`, `internal/app/ingest.go`)**:
+  - Validates and evaluates priority-ordered `allow`/`deny` policy rules with nested `AND`/`OR` condition groups across `device`, `browser`, `country`, `ip_version`, `ip_cidr`, `is_bot`, `crawler_verified`, `crawler_provider`, `is_proxy`, `is_empty_ua`, `is_suspicious_ua`, `user_agent`, and `request_path`.
+  - Migration `00005_default_security_policies.sql` seeds 8 disabled, editable global policy templates (`Unsupported Device`, `India Service Availability`, `Missing User-Agent`, `Suspicious User-Agent`, `Proxy Restriction`, `Suspicious Proxy Request`, `Unidentified Proxy Request`, `Suspicious Client`) using fixed UUIDs and idempotent inserts without duplicating global bot protection.
+  - Records matched rules (`matched_rule_id`, `matched_rule_name`), `denial_reason`, `incident_id`, and non-PII traffic classification fields into `traffic_events` (migrations `00003`–`00004`), storing only daily salted `ip_hash`.
 - **Global Bot Protection & Verified Crawler Exemptions (`internal/crawlers`, `00004_global_bot_protection.sql`, `internal/app/ingest.go`)**:
   - Enables `bot_protection_enabled = true` globally across all existing and future campaigns, blocking detected bots by default with HTTP `403` (`reason = "bot_blocked"`, `MatchedRuleName = "Global Bot Protection"`).
   - Exempts genuine Google (`Googlebot`, `AdsBot-Google`, `Mediapartners-Google`, etc.) and Facebook/Meta (`facebookexternalhit`, `Facebot`, `meta-externalagent`, `meta-externalfetcher`) crawlers strictly via verified IP ownership (`95` Google + `35` Meta AS32934 collapsed official CIDRs in `crawlers/data/crawlers.csv` maintained by `scripts/update-crawlers.sh`, plus optional FCrDNS `CRAWLER_FCRDNS`). Spoofed and cross-provider crawler claims are blocked.
@@ -66,11 +67,11 @@ All Phase 0–15 features are implemented across the Go backend, PostgreSQL sche
 | Crawler IP DB generation | `./scripts/update-crawlers.sh` | Passed | Built `130` collapsed ranges (`95` Google + `35` Meta AS32934) |
 | GeoIP DB generation | `./scripts/update-geoip.sh` | Passed | Built `250,618` RIR IPv4+IPv6 ranges (`861,473` bytes `.csv.gz`) |
 | Go static analysis | `cd backend && go vet ./...` | Passed | 0 issues across all packages |
-| Go unit tests | `cd backend && go test -v -count=1 ./...` | Passed (unit) / Skipped (DB integration) | All unit packages passed (`app` bot protection + SMTP tests x3, `billing` x3, `classifier` x3, `config` x3, `crawlers` x2, `geoip` x2, `httpapi` x3, `money` x2, `netpolicy` x5, `payments` x10, `secpolicy` x2, `secret` x2). All 7 `TestIntegration*` tests compiled cleanly and skipped because local Docker Desktop / PostgreSQL `127.0.0.1:5432` was stopped (`connection refused`). |
+| Go unit tests | `cd backend && go test -v -count=1 ./...` | Passed (unit) / Skipped (DB integration) | All unit packages passed (`app` x3, `billing` x3, `classifier` x3, `config` x3, `crawlers` x2, `geoip` x2, `httpapi` x3, `money` x2, `netpolicy` x5, `payments` x10, `secpolicy` x3 incl. `TestDefaultSecurityPoliciesMigrationAndBehavior`, `secret` x2). All 8 `TestIntegration*` tests compiled cleanly and skipped because local Docker Desktop / PostgreSQL `127.0.0.1:5432` was stopped (`connection refused`). |
 | Go binary builds | `cd backend && go build ./cmd/api ./cmd/worker ./cmd/admin` | Passed | Built `api`, `worker`, and `admin` cleanly |
 | Frontend TypeScript check | `cd frontend && npm run typecheck` (`tsc -b`) | Passed | 0 errors |
 | Frontend linter | `cd frontend && npm run lint` (`oxlint`) | Passed | 0 warnings, 0 errors across 70 files |
-| Frontend unit tests | `cd frontend && npm run test` (`vitest run`) | Passed | `9/9` tests passed in `src/test/app.test.tsx` (jsdom environment) |
+| Frontend unit tests | `cd frontend && npm run test` (`vitest run`) | Passed | `10/10` tests passed in `src/test/app.test.tsx` (jsdom environment) |
 | Frontend production build | `cd frontend && npm run build` (`vite build`) | Passed | Production assets emitted to `frontend/dist/` |
 | Shell script syntax check | `bash -n installer/install.sh installer/upgrade.sh scripts/*.sh` | Passed | 0 syntax errors |
 | PHP 8.4 CLI test (`integrations/php/test.php`) | Not executed in this session | Blocked externally | No host/WSL PHP binary installed and Docker Desktop daemon (`com.docker.service`) was stopped without elevation. |

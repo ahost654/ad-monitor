@@ -1,9 +1,16 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Bot, Shield, ShieldAlert, Trash2 } from 'lucide-react'
+import { Bot, Pencil, Shield, ShieldAlert, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input, Label } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -16,9 +23,18 @@ import { apiRequest, ApiError } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
 import type { SecurityEventEntry, SecurityRule, SuspiciousUARule } from '@/types/api'
 
+function summarizeConditions(rule: SecurityRule): string {
+  const parts = (rule.conditions?.conditions ?? []).map((c) => {
+    const rhs = c.values && c.values.length > 0 ? c.values.join(', ') : (c.value ?? '')
+    return `${c.field} ${c.operator.toUpperCase()} ${rhs}`
+  })
+  return parts.join(` ${rule.logic_operator} `)
+}
+
 export default function AdminSecurityPage() {
   const queryClient = useQueryClient()
   const [deniedOnly, setDeniedOnly] = useState(true)
+  const [editingRule, setEditingRule] = useState<SecurityRule | null>(null)
 
   const [uaName, setUaName] = useState('')
   const [uaPattern, setUaPattern] = useState('')
@@ -51,6 +67,23 @@ export default function AdminSecurityPage() {
       toast.success('Security policy saved')
     },
     onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Unable to save rule'),
+  })
+
+  const updateRuleMutation = useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: RuleFormPayload }) =>
+      apiRequest<SecurityRule>(`/api/v1/admin/security/rules/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          campaign_id: editingRule?.campaign_id ?? null,
+          ...payload,
+        }),
+      }),
+    onSuccess: () => {
+      setEditingRule(null)
+      queryClient.invalidateQueries({ queryKey: ['admin', 'security', 'rules'] })
+      toast.success('Security policy updated')
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Unable to update rule'),
   })
 
   const toggleRuleMutation = useMutation({
@@ -193,6 +226,9 @@ export default function AdminSecurityPage() {
                           <TableCell className="tabular-nums font-mono text-xs">{r.priority}</TableCell>
                           <TableCell>
                             <div className="font-medium text-foreground">{r.name}</div>
+                            {summarizeConditions(r) && (
+                              <div className="font-mono text-[11px] text-primary/90">{summarizeConditions(r)}</div>
+                            )}
                             {r.denial_reason && (
                               <div className="text-xs text-muted-foreground">{r.denial_reason}</div>
                             )}
@@ -207,14 +243,24 @@ export default function AdminSecurityPage() {
                             />
                           </TableCell>
                           <TableCell className="text-right">
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              onClick={() => deleteRuleMutation.mutate(r.id)}
-                              aria-label={`Delete ${r.name}`}
-                            >
-                              <Trash2 className="h-4 w-4 text-destructive" aria-hidden="true" />
-                            </Button>
+                            <div className="inline-flex items-center gap-1">
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                onClick={() => setEditingRule(r)}
+                                aria-label={`Edit ${r.name}`}
+                              >
+                                <Pencil className="h-4 w-4" aria-hidden="true" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                onClick={() => deleteRuleMutation.mutate(r.id)}
+                                aria-label={`Delete ${r.name}`}
+                              >
+                                <Trash2 className="h-4 w-4 text-destructive" aria-hidden="true" />
+                              </Button>
+                            </div>
                           </TableCell>
                         </TableRow>
                       ))
@@ -385,6 +431,27 @@ export default function AdminSecurityPage() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      <Dialog open={Boolean(editingRule)} onOpenChange={(open) => { if (!open) setEditingRule(null) }}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>Edit Security Policy</DialogTitle>
+            <DialogDescription>
+              Modify rule conditions, logic operator, priority, enabled state, or denial message.
+            </DialogDescription>
+          </DialogHeader>
+          {editingRule && (
+            <SecurityRuleBuilder
+              key={editingRule.id}
+              initialRule={editingRule}
+              onSubmit={(payload) => updateRuleMutation.mutate({ id: editingRule.id, payload })}
+              onCancel={() => setEditingRule(null)}
+              submitting={updateRuleMutation.isPending}
+              submitLabel="Save Policy Changes"
+            />
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

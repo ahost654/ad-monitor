@@ -296,6 +296,13 @@ Do not perform real blockchain transfers during development.
 - [x] Add automated unit and integration tests for genuine Google/Facebook crawlers, spoofed/cross-spoofed crawlers, normal visitors, and trusted-proxy IP extraction. *(Unit tests passing; DB integration tests & PHP CLI runtime checks skipped in this session because Docker Desktop daemon is stopped on host.)*
 - [x] Update documentation (`REQUIREMENTS.md`, `ARCHITECTURE.md`, `API.md`, `SECURITY.md`, `DECISIONS.md`, `integrations/php/README.md`, `COMPLETION_REPORT.md`, `ROADMAP.md`, `PROGRESS.md`) and run all tests before committing.
 
+## Phase 16 — Seeded Global Security Policy Templates
+
+- [x] Create `backend/migrations/00005_default_security_policies.sql` with fixed UUIDs, idempotent inserts, and reversible Down migration seeding the 8 disabled global security policy templates (`Unsupported Device`, `India Service Availability`, `Missing User-Agent`, `Suspicious User-Agent`, `Proxy Restriction`, `Suspicious Proxy Request`, `Unidentified Proxy Request`, `Suspicious Client`).
+- [x] Ensure every seeded policy template displays cleanly and is editable in `Admin → Security & Bots` (`AdminSecurityPage.tsx` + `SecurityRuleBuilder`).
+- [x] Add automated tests verifying migration SQL structure, all 8 seeded templates, AND/OR condition behavior, IPv6 neutrality, and consistent enforcement while preserving global bot protection and verified Google/Facebook crawler identification.
+- [x] Run backend and frontend test/build suites, update documentation, and commit.
+
 ## Completion Rules
 
 The project is not complete merely because pages render.

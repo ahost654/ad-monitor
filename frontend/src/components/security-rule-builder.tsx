@@ -3,7 +3,7 @@ import { Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input, Label } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import type { PolicyCondition, PolicyConditionGroup } from '@/types/api'
+import type { PolicyCondition, PolicyConditionGroup, SecurityRule } from '@/types/api'
 
 const FIELD_OPTIONS = [
   { value: 'device', label: 'Device type' },
@@ -45,6 +45,17 @@ export interface RuleFormPayload {
   conditions: PolicyConditionGroup
 }
 
+function toEditableConditions(rows?: PolicyCondition[]): PolicyCondition[] {
+  if (!rows || rows.length === 0) {
+    return [{ field: 'is_bot', operator: 'eq', value: 'true' }]
+  }
+  return rows.map((c) => ({
+    field: c.field,
+    operator: c.operator,
+    value: (c.values && c.values.length > 0) ? c.values.join(', ') : (c.value ?? ''),
+  }))
+}
+
 function defaultValueForField(field: string): { operator: string; value: string } {
   switch (field) {
     case 'is_bot':
@@ -71,28 +82,34 @@ function defaultValueForField(field: string): { operator: string; value: string 
 }
 
 export function SecurityRuleBuilder({
+  initialRule,
   onSubmit,
+  onCancel,
   submitting,
   submitLabel = 'Save Security Policy',
 }: {
+  initialRule?: SecurityRule
   onSubmit: (payload: RuleFormPayload) => void
+  onCancel?: () => void
   submitting?: boolean
   submitLabel?: string
 }) {
-  const [name, setName] = useState('')
-  const [action, setAction] = useState<'allow' | 'deny'>('deny')
-  const [logic, setLogic] = useState<'AND' | 'OR'>('AND')
-  const [priority, setPriority] = useState(100)
-  const [enabled, setEnabled] = useState(true)
-  const [denialReason, setDenialReason] = useState('')
-  const [conditions, setConditions] = useState<PolicyCondition[]>([
-    { field: 'is_bot', operator: 'eq', value: 'true' },
-  ])
-  const [useNestedGroup, setUseNestedGroup] = useState(false)
-  const [groupLogic, setGroupLogic] = useState<'AND' | 'OR'>('OR')
-  const [groupConditions, setGroupConditions] = useState<PolicyCondition[]>([
-    { field: 'is_proxy', operator: 'eq', value: 'true' },
-  ])
+  const [name, setName] = useState(initialRule?.name ?? '')
+  const [description, setDescription] = useState(initialRule?.description ?? '')
+  const [action, setAction] = useState<'allow' | 'deny'>(initialRule?.action ?? 'deny')
+  const [logic, setLogic] = useState<'AND' | 'OR'>(initialRule?.logic_operator ?? initialRule?.conditions?.operator ?? 'AND')
+  const [priority, setPriority] = useState(initialRule?.priority ?? 100)
+  const [enabled, setEnabled] = useState(initialRule?.enabled ?? true)
+  const [denialReason, setDenialReason] = useState(initialRule?.denial_reason ?? '')
+  const [conditions, setConditions] = useState<PolicyCondition[]>(() =>
+    toEditableConditions(initialRule?.conditions?.conditions),
+  )
+  const firstNested = initialRule?.conditions?.groups?.[0]
+  const [useNestedGroup, setUseNestedGroup] = useState(Boolean(firstNested))
+  const [groupLogic, setGroupLogic] = useState<'AND' | 'OR'>(firstNested?.operator ?? 'OR')
+  const [groupConditions, setGroupConditions] = useState<PolicyCondition[]>(() =>
+    firstNested ? toEditableConditions(firstNested.conditions) : [{ field: 'is_proxy', operator: 'eq', value: 'true' }],
+  )
 
   const updateRow = (idx: number, patch: Partial<PolicyCondition>, isGroup = false) => {
     const setter = isGroup ? setGroupConditions : setConditions
@@ -144,7 +161,7 @@ export function SecurityRuleBuilder({
 
     onSubmit({
       name: name.trim(),
-      description: '',
+      description: description.trim(),
       action,
       logic_operator: logic,
       priority: Number(priority) || 100,
@@ -246,6 +263,16 @@ export function SecurityRuleBuilder({
         </div>
       </div>
 
+      <div className="space-y-1.5">
+        <Label htmlFor="rule-description">Description (optional)</Label>
+        <Input
+          id="rule-description"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="Describe when and why this rule should be enabled"
+        />
+      </div>
+
       {action === 'deny' && (
         <div className="space-y-1.5">
           <Label htmlFor="rule-reason">Transparent Denial Reason (shown on 403 page &amp; logs)</Label>
@@ -323,9 +350,16 @@ export function SecurityRuleBuilder({
           <Switch checked={enabled} onCheckedChange={setEnabled} aria-label="Enable rule" />
           <span>Rule enabled</span>
         </label>
-        <Button type="submit" loading={submitting} disabled={!name.trim()}>
-          {submitLabel}
-        </Button>
+        <div className="flex items-center gap-2">
+          {onCancel && (
+            <Button type="button" variant="outline" onClick={onCancel} disabled={submitting}>
+              Cancel
+            </Button>
+          )}
+          <Button type="submit" loading={submitting} disabled={!name.trim()}>
+            {submitLabel}
+          </Button>
+        </div>
       </div>
     </form>
   )
