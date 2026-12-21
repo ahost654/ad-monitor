@@ -39,4 +39,26 @@ if (strpos($html, '<script>') !== false || strpos($html, '403 · Access Denied')
     exit(1);
 }
 
+// 5. Visitor IP collection and trusted-proxy anti-spoofing
+$_SERVER['REMOTE_ADDR'] = '198.51.100.44';
+$_SERVER['HTTP_X_FORWARDED_FOR'] = '66.249.66.1';
+if (atm_detect_visitor_ip() !== '198.51.100.44') {
+    fwrite(STDERR, "Expected public non-proxy REMOTE_ADDR to ignore spoofed XFF\n");
+    exit(1);
+}
+
+$_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+$_SERVER['HTTP_X_FORWARDED_FOR'] = '66.249.66.1, 203.0.113.77';
+if (atm_detect_visitor_ip() !== '203.0.113.77') {
+    fwrite(STDERR, "Expected right-most untrusted IP behind trusted local proxy\n");
+    exit(1);
+}
+
+$_SERVER['REMOTE_ADDR'] = '::ffff:10.0.0.5';
+$_SERVER['HTTP_X_FORWARDED_FOR'] = '66.249.66.1, 10.0.0.8';
+if (atm_detect_visitor_ip() !== '66.249.66.1') {
+    fwrite(STDERR, "Expected real visitor IP past internal hops\n");
+    exit(1);
+}
+
 echo "php integration checks passed\n";

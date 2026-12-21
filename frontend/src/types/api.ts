@@ -296,6 +296,8 @@ export interface SecurityEventEntry {
   browser: string
   ip_version: string
   is_bot: boolean
+  crawler_provider?: string
+  crawler_verified?: boolean
   is_proxy: boolean
   is_empty_ua: boolean
   is_suspicious_ua: boolean
@@ -339,6 +341,7 @@ export interface AuditLogEntry {
 export interface AdminSettings {
   app_name: string
   maintenance_mode: boolean
+  bot_protection_enabled?: boolean
   retention_days: number
   invoice_ttl_minutes: number
   login_rate_limit: number

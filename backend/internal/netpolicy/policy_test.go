@@ -1,6 +1,7 @@
 package netpolicy
 
 import (
+	"net/http"
 	"net/netip"
 	"testing"
 )
@@ -91,5 +92,42 @@ func TestPasswordAndEmail(t *testing.T) {
 	}
 	if err := ValidateEmail("person@example.com"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestResolveClientIPAndAntiSpoofing(t *testing.T) {
+	// 1. Untrusted proxy mode ignores X-Forwarded-For and CF-Connecting-IP completely.
+	hdrs := http.Header{}
+	hdrs.Set("X-Forwarded-For", "66.249.66.1")
+	hdrs.Set("CF-Connecting-IP", "66.249.66.1")
+	if got := ResolveClientIP("198.51.100.25:4321", hdrs, false, nil); got != "198.51.100.25" {
+		t.Fatalf("expected direct peer IP when trusted=false, got %q", got)
+	}
+
+	// 2. Public peer cannot spoof X-Forwarded-For even when trusted=true.
+	if got := ResolveClientIP("198.51.100.25:4321", hdrs, true, nil); got != "198.51.100.25" {
+		t.Fatalf("expected untrusted public peer headers to be rejected, got %q", got)
+	}
+
+	// 3. Trusted loopback reverse proxy selects right-most untrusted hop (defeats attacker XFF prepending).
+	spoofedChain := http.Header{}
+	spoofedChain.Set("X-Forwarded-For", "66.249.66.1, 203.0.113.99")
+	if got := ResolveClientIP("127.0.0.1:8080", spoofedChain, true, nil); got != "203.0.113.99" {
+		t.Fatalf("expected right-most untrusted hop 203.0.113.99, got %q", got)
+	}
+
+	// 4. Multi-hop trusted internal proxies walk right-to-left past internal hops.
+	internalChain := http.Header{}
+	internalChain.Set("X-Forwarded-For", "2a00:1450:4001::1, 10.0.0.2")
+	if got := ResolveClientIP("[::1]:8080", internalChain, true, nil); got != "2a00:1450:4001::1" {
+		t.Fatalf("expected real visitor IPv6 past internal hop, got %q", got)
+	}
+
+	// 5. Explicit custom proxy CIDR (e.g. Cloudflare edge) unlocks CF-Connecting-IP.
+	cfHdrs := http.Header{}
+	cfHdrs.Set("CF-Connecting-IP", "::ffff:66.249.66.1")
+	custom := ParseTrustedProxies([]string{"173.245.48.0/20"})
+	if got := ResolveClientIP("173.245.48.10:443", cfHdrs, true, custom); got != "66.249.66.1" {
+		t.Fatalf("expected unmapped CF-Connecting-IP 66.249.66.1, got %q", got)
 	}
 }

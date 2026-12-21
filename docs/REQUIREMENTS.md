@@ -179,6 +179,7 @@ Support:
 - Bulk IP list import (blocklist, allowlist, proxy/VPN CIDR ranges).
 - IP allowlists and IP blocklists.
 - Proxy detection (proxy CIDR ranges and HTTP proxy/forwarding headers).
+- Default global bot protection (`bot_protection_enabled`, active across all existing and future campaigns) blocking detected bots with HTTP 403 while exempting genuine Google and Facebook crawlers strictly via verified IP ownership (official Google crawler prefixes, Meta AS32934 prefixes, and optional FCrDNS), never User-Agent strings alone. Verified crawlers still pass all remaining access, blocklist, security-policy, and subscription checks, and all permitted visitors receive consistent content.
 - Generic bot detection, empty user-agent detection, and configurable suspicious user-agent rules (`contains`, `prefix`, `suffix`, `exact`, `regex`).
 - Configurable AND/OR security policy rules (`allow` / `deny`) evaluated consistently across root and protected subdirectory paths.
 - Explicit HTTP 403 access-denied responses displaying matched rules, denial reasons, incident reference IDs, and false-positive support ticket submission.

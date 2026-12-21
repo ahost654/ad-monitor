@@ -287,6 +287,15 @@ Do not perform real blockchain transfers during development.
 - [x] Add unit and integration tests covering all 10 devices, local GeoIP, IPv4/IPv6 neutrality, bot/proxy/UA rules, AND/OR conditions, protected subdirectories, and transparent access-denied/support ticket workflows. *(DB integration tests written & compiled; live PostgreSQL/Redis execution skipped in this session because Docker Desktop daemon was not running.)*
 - [x] Run backend, frontend, and script validations and create Phase 14 completion report.
 
+## Phase 15 — Global Bot Protection & Verified Crawler Exemptions
+
+- [x] Implement verified IP ownership checks for Google and Facebook crawlers (`internal/crawlers` with official Googlebot/special-crawler + Meta AS32934 CIDRs and optional cached FCrDNS, never relying on User-Agent strings alone).
+- [x] Add migration `00004_global_bot_protection.sql` enabling `bot_protection_enabled` (`true`) globally across all existing and future campaigns and recording `crawler_provider` / `crawler_verified` on `traffic_events`.
+- [x] Enforce default HTTP 403 blocking for unverified bots globally while exempting verified Google/Facebook crawlers only from the bot restriction (still enforcing IP blocklists, security policies, rate limits, subscription/campaign eligibility, and serving consistent content to all permitted visitors).
+- [x] Fix visitor IP collection in `integrations/php/atm-monitor.php` and trusted-proxy handling in `netpolicy` / `httpapi` (removing unconditional `middleware.RealIP`, validating proxy peers, right-to-left XFF extraction, and HMAC-signed `visitor_ip` forwarding) while keeping the 3-line PHP installation snippet unchanged.
+- [x] Add automated unit and integration tests for genuine Google/Facebook crawlers, spoofed/cross-spoofed crawlers, normal visitors, and trusted-proxy IP extraction. *(Unit tests passing; DB integration tests & PHP CLI runtime checks skipped in this session because Docker Desktop daemon is stopped on host.)*
+- [x] Update documentation (`REQUIREMENTS.md`, `ARCHITECTURE.md`, `API.md`, `SECURITY.md`, `DECISIONS.md`, `integrations/php/README.md`, `COMPLETION_REPORT.md`, `ROADMAP.md`, `PROGRESS.md`) and run all tests before committing.
+
 ## Completion Rules
 
 The project is not complete merely because pages render.

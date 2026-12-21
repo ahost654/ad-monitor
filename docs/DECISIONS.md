@@ -101,3 +101,12 @@ Status: Accepted
 2. **Orthogonal device and bot/proxy signals**: `netpolicy.ClassifyUserAgent` assigns every request to one of the 10 device types (`desktop`, `mobile`, `tablet`, `console`, `tv`, `car browser`, `smart display`, `camera`, `portable media player`, `unknown`), independent of generic bot detection, proxy header/CIDR detection, empty UA detection, and suspicious UA rule matching.
 3. **IPv6 neutrality & IPv4-mapped normalization**: `classifier.ClassifyIP` unmaps IPv4-mapped IPv6 addresses (`::ffff:x.x.x.x`) and treats IPv6 identically to IPv4 unless matched by an explicit configured rule or CIDR range.
 4. **Transparent 403 denial & false-positive appeals**: Security policy denials (`secpolicy`) return `access_denied: true` with matched rule/reason, incident UUID, and false-positive appeal link while leaving the 3-line PHP integration snippet unchanged and never substituting deceptive reviewer content.
+
+## ADR-015 — Default global bot protection, IP-verified Google/Facebook exemptions, and trusted-proxy IP resolution
+
+Status: Accepted
+
+1. **Global bot protection enabled by default**: Migration `00004_global_bot_protection.sql` seeds `bot_protection_enabled = true`, enforcing HTTP `403` denial for detected bots across all existing and future campaigns (`reason = "bot_blocked"`, `matched_rule_name = "Global Bot Protection"`).
+2. **Verified crawler IP ownership only**: `internal/crawlers` verifies Google crawlers strictly against Google's published `common-crawlers.json` + `special-crawlers.json` CIDR allocations (plus optional FCrDNS `*.googlebot.com` / `*.google.com`) and Facebook/Meta crawlers against Meta AS32934 announced prefixes (plus optional FCrDNS `*.fbsv.net` / `*.tfbnw.net` / `*.facebook.com`). Cross-provider spoofing (Google UA on Meta IP or vice versa) and User-Agent-only spoofing are rejected.
+3. **Remaining checks & consistent content**: Exempted crawlers bypass only the default bot block; they still evaluate IP blocklists, campaign/subscription eligibility, and all active `security_rules`. Every permitted visitor (human or verified crawler) receives the identical destination or fallback response.
+4. **Anti-spoofing IP resolution**: `chi/middleware.RealIP` is removed from `httpapi` in favor of `netpolicy.ResolveClientIP`, and `atm-monitor.php` resolves `visitor_ip` right-to-left only when `REMOTE_ADDR` is a trusted proxy, passing the HMAC-signed `visitor_ip` in the integration payload.

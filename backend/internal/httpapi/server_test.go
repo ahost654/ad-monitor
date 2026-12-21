@@ -39,7 +39,15 @@ func TestClientIPSupportsIPv4AndIPv6(t *testing.T) {
 	reqProxy.RemoteAddr = "127.0.0.1:5000"
 	reqProxy.Header.Set("X-Forwarded-For", "2a00:1450:4001::1, 10.0.0.2")
 	if got := clientIP(reqProxy, true); got != "2a00:1450:4001::1" {
-		t.Fatalf("expected first trusted forwarded IPv6, got %q", got)
+		t.Fatalf("expected untrusted client IPv6 behind internal proxy, got %q", got)
+	}
+
+	// Direct public client cannot spoof Googlebot via X-Forwarded-For even when TrustedProxy=true.
+	reqSpoof := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqSpoof.RemoteAddr = "198.51.100.88:5555"
+	reqSpoof.Header.Set("X-Forwarded-For", "66.249.66.1")
+	if got := clientIP(reqSpoof, true); got != "198.51.100.88" {
+		t.Fatalf("expected spoofed header from non-proxy peer to be ignored, got %q", got)
 	}
 }
 

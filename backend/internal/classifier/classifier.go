@@ -47,6 +47,8 @@ type Result struct {
 	IsBot               bool     `json:"is_bot"`
 	BotName             string   `json:"bot_name,omitempty"`
 	BotCategory         string   `json:"bot_category,omitempty"`
+	CrawlerProvider     string   `json:"crawler_provider,omitempty"`
+	CrawlerVerified     bool     `json:"crawler_verified"`
 	IsProxy             bool     `json:"is_proxy"`
 	ProxyReason         string   `json:"proxy_reason,omitempty"`
 	IsEmptyUA           bool     `json:"is_empty_ua"`
@@ -124,6 +126,14 @@ var knownBots = []struct {
 	{"googlebot", "Googlebot", "crawler"},
 	{"adsbot-google", "AdsBot-Google", "crawler"},
 	{"mediapartners-google", "Mediapartners-Google", "crawler"},
+	{"apis-google", "APIs-Google", "crawler"},
+	{"feedfetcher-google", "FeedFetcher-Google", "crawler"},
+	{"google-read-aloud", "Google-Read-Aloud", "crawler"},
+	{"duplexweb-google", "DuplexWeb-Google", "crawler"},
+	{"google-inspectiontool", "Google-InspectionTool", "crawler"},
+	{"storebot-google", "Storebot-Google", "crawler"},
+	{"googleother", "GoogleOther", "crawler"},
+	{"google-safety", "Google-Safety", "crawler"},
 	{"bingbot", "Bingbot", "crawler"},
 	{"bingpreview", "BingPreview", "crawler"},
 	{"duckduckbot", "DuckDuckBot", "crawler"},
@@ -131,6 +141,10 @@ var knownBots = []struct {
 	{"baiduspider", "Baiduspider", "crawler"},
 	{"applebot", "Applebot", "crawler"},
 	{"facebookexternalhit", "FacebookExternalHit", "crawler"},
+	{"facebot", "Facebot", "crawler"},
+	{"meta-externalagent", "Meta-ExternalAgent", "crawler"},
+	{"meta-externalfetcher", "Meta-ExternalFetcher", "crawler"},
+	{"facebookcatalog", "FacebookCatalog", "crawler"},
 	{"twitterbot", "Twitterbot", "crawler"},
 	{"linkedinbot", "LinkedInBot", "crawler"},
 	{"slackbot", "Slackbot", "crawler"},

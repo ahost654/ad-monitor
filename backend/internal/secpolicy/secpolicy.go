@@ -61,6 +61,8 @@ var validFields = map[string]bool{
 	"is_proxy":         true,
 	"is_empty_ua":      true,
 	"is_suspicious_ua": true,
+	"crawler_verified": true,
+	"crawler_provider": true,
 	"user_agent":       true,
 	"request_path":     true,
 }
@@ -178,7 +180,7 @@ func validateCondition(c *Condition) error {
 			return fmt.Errorf("invalid regex pattern: %w", err)
 		}
 	}
-	if c.Field == "is_bot" || c.Field == "is_proxy" || c.Field == "is_empty_ua" || c.Field == "is_suspicious_ua" {
+	if c.Field == "is_bot" || c.Field == "is_proxy" || c.Field == "is_empty_ua" || c.Field == "is_suspicious_ua" || c.Field == "crawler_verified" {
 		val := strings.ToLower(strings.TrimSpace(c.Value))
 		if val != "true" && val != "false" {
 			return fmt.Errorf("boolean field %s requires value true or false", c.Field)
@@ -281,6 +283,10 @@ func evalCondition(c Condition, res classifier.Result, rawUA string, addr netip.
 		actual = strconv.FormatBool(res.IsEmptyUA)
 	case "is_suspicious_ua":
 		actual = strconv.FormatBool(res.IsSuspiciousUA)
+	case "crawler_verified":
+		actual = strconv.FormatBool(res.CrawlerVerified)
+	case "crawler_provider":
+		actual = strings.ToLower(res.CrawlerProvider)
 	case "user_agent":
 		actual = rawUA
 	case "request_path":

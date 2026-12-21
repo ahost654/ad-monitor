@@ -16,6 +16,7 @@ import (
 
 	"adtrafficmonitor/internal/billing"
 	"adtrafficmonitor/internal/config"
+	"adtrafficmonitor/internal/crawlers"
 	"adtrafficmonitor/internal/geoip"
 )
 
@@ -133,13 +134,14 @@ type Session struct {
 	User  User
 }
 
-// Service coordinates persistence, redis, GeoIP lookup, and domain rules.
+// Service coordinates persistence, redis, GeoIP lookup, crawler verification, and domain rules.
 type Service struct {
-	cfg       config.Config
-	pool      *pgxpool.Pool
-	redis     *redis.Client
-	log       *slog.Logger
-	geoLookup geoip.Lookup
+	cfg             config.Config
+	pool            *pgxpool.Pool
+	redis           *redis.Client
+	log             *slog.Logger
+	geoLookup       geoip.Lookup
+	crawlerVerifier *crawlers.Verifier
 }
 
 func New(cfg config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.Logger) *Service {
@@ -150,7 +152,19 @@ func New(cfg config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.Log
 		}
 		lookup, _ = geoip.OpenEmbedded()
 	}
-	return &Service{cfg: cfg, pool: pool, redis: rdb, log: log, geoLookup: lookup}
+	return &Service{
+		cfg:             cfg,
+		pool:            pool,
+		redis:           rdb,
+		log:             log,
+		geoLookup:       lookup,
+		crawlerVerifier: crawlers.NewVerifier(cfg.CrawlerFCrDNS),
+	}
+}
+
+// SetCrawlerVerifier overrides the crawler verifier (primarily for tests).
+func (s *Service) SetCrawlerVerifier(v *crawlers.Verifier) {
+	s.crawlerVerifier = v
 }
 
 // SetGeoLookup overrides the active local GeoIP database (primarily for tests).
@@ -232,12 +246,18 @@ func (s *Service) settingInt(ctx context.Context, key string, fallback int) int 
 }
 
 func (s *Service) settingBool(ctx context.Context, key string) bool {
+	return s.settingBoolDefault(ctx, key, false)
+}
+
+func (s *Service) settingBoolDefault(ctx context.Context, key string, fallback bool) bool {
 	var raw []byte
 	if err := s.pool.QueryRow(ctx, `SELECT value FROM settings WHERE key=$1`, key).Scan(&raw); err != nil {
-		return false
+		return fallback
 	}
 	var v bool
-	_ = json.Unmarshal(raw, &v)
+	if json.Unmarshal(raw, &v) != nil {
+		return fallback
+	}
 	return v
 }
 

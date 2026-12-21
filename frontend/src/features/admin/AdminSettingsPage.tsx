@@ -27,6 +27,7 @@ export default function AdminSettingsPage() {
     login_rate_limit: number
     integration_rate_limit: number
     maintenance_mode: boolean
+    bot_protection_enabled: boolean
   }>>({})
   const [listType, setListType] = useState<'block' | 'allow' | 'proxy'>('block')
   const [ipImportText, setIpImportText] = useState('')
@@ -45,6 +46,7 @@ export default function AdminSettingsPage() {
     login_rate_limit: draft.login_rate_limit ?? Number(settingsQuery.data?.login_rate_limit ?? 10),
     integration_rate_limit: draft.integration_rate_limit ?? Number(settingsQuery.data?.integration_rate_limit ?? 120),
     maintenance_mode: draft.maintenance_mode ?? Boolean(settingsQuery.data?.maintenance_mode ?? false),
+    bot_protection_enabled: draft.bot_protection_enabled ?? Boolean(settingsQuery.data?.bot_protection_enabled ?? true),
   }
   const setFormState = (next: typeof formState) => setDraft(next)
 
@@ -201,6 +203,20 @@ export default function AdminSettingsPage() {
                       onChange={(e) => setFormState({ ...formState, integration_rate_limit: Number(e.target.value) })}
                     />
                   </div>
+                </div>
+
+                <div className="flex items-center justify-between rounded-md border border-border bg-elevated/40 p-4">
+                  <div>
+                    <p className="text-sm font-medium text-foreground">Global Bot Protection (Default HTTP 403)</p>
+                    <p className="text-xs text-muted-foreground">
+                      Block detected bots by default across all campaigns while exempting verified Google &amp; Facebook crawlers via IP ownership.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={formState.bot_protection_enabled}
+                    onCheckedChange={(checked) => setFormState({ ...formState, bot_protection_enabled: checked })}
+                    aria-label="Toggle global bot protection"
+                  />
                 </div>
 
                 <div className="flex items-center justify-between rounded-md border border-border bg-elevated/40 p-4">

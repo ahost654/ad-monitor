@@ -25,6 +25,7 @@ import (
 	"adtrafficmonitor/internal/dbx"
 	"adtrafficmonitor/internal/httpapi"
 	"adtrafficmonitor/internal/payments"
+	"adtrafficmonitor/internal/secpolicy"
 	"adtrafficmonitor/internal/secret"
 )
 
@@ -427,10 +428,15 @@ func TestIntegrationAnalyticsAndAbusePrevention(t *testing.T) {
 	if !dAllowed.Redirect || dAllowed.Destination != "https://target.example.com" {
 		t.Fatalf("expected redirect for allowlisted IP, got %+v", dAllowed)
 	}
-	// Bot UA still gets transparent routing (ADR-009) and is excluded from human visit aggregates
+	// Spoofed bot UA from non-verified IP is blocked by default global bot protection
 	dBot := sendEvent("198.51.100.77", "Googlebot/2.1", "DE")
-	if !dBot.Redirect || dBot.Destination != "https://target.example.com" {
-		t.Fatalf("expected transparent redirect for bot UA, got %+v", dBot)
+	if dBot.Redirect || !dBot.AccessDenied || dBot.Reason != "bot_blocked" {
+		t.Fatalf("expected spoofed Googlebot to be blocked by default bot protection, got %+v", dBot)
+	}
+	// Genuine verified Googlebot IP is exempted from bot protection and receives consistent destination
+	dRealBot := sendEvent("66.249.66.1", "Googlebot/2.1", "US")
+	if !dRealBot.Redirect || dRealBot.AccessDenied || dRealBot.Destination != "https://target.example.com" {
+		t.Fatalf("expected verified Googlebot to be permitted with consistent destination, got %+v", dRealBot)
 	}
 
 	if err := svc.AggregateTraffic(ctx); err != nil {
@@ -440,7 +446,7 @@ func TestIntegrationAnalyticsAndAbusePrevention(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stats: %v", err)
 	}
-	if stats["visits"].(int64) != 1 || stats["destination_visits"].(int64) != 1 || stats["blocked"].(int64) != 1 {
+	if stats["visits"].(int64) != 1 || stats["destination_visits"].(int64) != 1 || stats["blocked"].(int64) != 2 {
 		t.Fatalf("unexpected stats: %+v", stats)
 	}
 }
@@ -700,5 +706,159 @@ func TestIntegrationSecurityPoliciesGeoIPAndSupportTickets(t *testing.T) {
 	tickets, total, err := svc.AdminListSupportTickets(ctx, app.Page{Limit: 10})
 	if err != nil || total != 1 || tickets[0].MatchedRuleName != "Protect Subdirectory Access" {
 		t.Fatalf("expected 1 linked support ticket, got %+v (%v)", tickets, err)
+	}
+}
+
+func TestIntegrationGlobalBotProtectionAndVerifiedCrawlers(t *testing.T) {
+	svc, handler, pool, _ := setupIntegration(t)
+	ctx := context.Background()
+
+	admin, err := svc.BootstrapAdmin(ctx, "admin@example.com", "AdminPass12345!", "Root Admin")
+	if err != nil {
+		t.Fatalf("bootstrap admin: %v", err)
+	}
+	u := createVerifiedUser(t, svc, pool, "botowner@example.com")
+	if err := svc.GrantSubscription(ctx, admin.ID, u.ID, planIDByCode(t, pool, "daily_10")); err != nil {
+		t.Fatalf("grant sub: %v", err)
+	}
+
+	// Simulate an already-existing campaign created before any campaign-specific rules, plus a future campaign.
+	existingCamp, existingSecret, err := svc.CreateCampaign(ctx, u.ID, "https://existing.example.com", "https://offer.example.com/landing")
+	if err != nil {
+		t.Fatalf("create existing campaign: %v", err)
+	}
+	existingInst, _ := svc.IntegrationInstructions(ctx, u.ID, existingCamp.ID)
+	existingKey := existingInst["key_id"].(string)
+
+	// Add a secondary future campaign to prove global protection covers all existing & future campaigns.
+	futureCamp, futureSecret, err := svc.CreateCampaign(ctx, u.ID, "https://future.example.com", "https://offer.example.com/future")
+	if err != nil {
+		t.Fatalf("create future campaign: %v", err)
+	}
+	futureInst, _ := svc.IntegrationInstructions(ctx, u.ID, futureCamp.ID)
+	futureKey := futureInst["key_id"].(string)
+
+	sendHTTP := func(keyID, sec, transportIP, xff, visitorIP, ua, pageURL string) app.Decision {
+		payload := map[string]any{
+			"type":       "visit",
+			"page_url":   pageURL,
+			"user_agent": ua,
+		}
+		if visitorIP != "" {
+			payload["visitor_ip"] = visitorIP
+		}
+		raw, _ := json.Marshal(payload)
+		ts := fmt.Sprintf("%d", time.Now().Unix())
+		sig := secret.SignHMAC(sec, ts+"."+string(raw))
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/integrations/events", bytes.NewReader(raw))
+		req.RemoteAddr = transportIP + ":54321"
+		if xff != "" {
+			req.Header.Set("X-Forwarded-For", xff)
+		}
+		req.Header.Set("X-ATM-Key", keyID)
+		req.Header.Set("X-ATM-Timestamp", ts)
+		req.Header.Set("X-ATM-Signature", sig)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 JSON decision, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var out struct {
+			Data app.Decision `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		return out.Data
+	}
+
+	// 1. Normal human visitor -> permitted with consistent destination.
+	human := sendHTTP(existingKey, existingSecret, "203.0.113.10", "", "198.51.100.12", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0", "https://existing.example.com/")
+	if !human.Redirect || human.AccessDenied || human.Destination != "https://offer.example.com/landing" {
+		t.Fatalf("expected normal visitor permitted, got %+v", human)
+	}
+
+	// 2. Generic bot blocked by default across both existing & future campaigns.
+	for _, tc := range []struct {
+		key, sec, url string
+	}{
+		{existingKey, existingSecret, "https://existing.example.com/"},
+		{futureKey, futureSecret, "https://future.example.com/"},
+	} {
+		botDec := sendHTTP(tc.key, tc.sec, "198.51.100.20", "", "198.51.100.21", "curl/8.5.0", tc.url)
+		if botDec.Redirect || !botDec.AccessDenied || botDec.Reason != "bot_blocked" || botDec.MatchedRuleName != "Global Bot Protection" {
+			t.Fatalf("expected default bot block on %s, got %+v", tc.url, botDec)
+		}
+	}
+
+	// 3. Spoofed Googlebot & spoofed Facebook crawler (UA alone, unverified IP or cross-provider IP) -> blocked!
+	spoofs := []struct {
+		ip, xff, ua string
+	}{
+		{"198.51.100.77", "66.249.66.1", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"}, // spoofed XFF from untrusted peer + non-Google visitor
+		{"8.8.8.8", "", "AdsBot-Google (+http://www.google.com/adsbot.html)"},                                      // Google DNS is NOT a Googlebot crawler IP
+		{"66.220.149.11", "", "Googlebot/2.1"},                                                                      // cross-spoofed: Google UA on Meta IP
+		{"203.0.113.55", "", "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"},           // spoofed Facebook UA on TEST-NET IP
+		{"66.249.66.1", "", "facebookexternalhit/1.1"},                                                              // cross-spoofed: Facebook UA on Google IP
+	}
+	for _, sCase := range spoofs {
+		dec := sendHTTP(existingKey, existingSecret, sCase.ip, sCase.xff, "", sCase.ua, "https://existing.example.com/")
+		if dec.Redirect || !dec.AccessDenied || dec.Reason != "bot_blocked" || (dec.Classification != nil && dec.Classification.CrawlerVerified) {
+			t.Fatalf("expected spoofed crawler (%s from %s) blocked, got %+v", sCase.ua, sCase.ip, dec)
+		}
+	}
+
+	// 4. Genuine Google & Facebook crawlers verified by IP ownership -> exempted from bot block & served consistent destination.
+	realGoogle := sendHTTP(existingKey, existingSecret, "198.51.100.5", "", "66.249.66.1", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", "https://existing.example.com/")
+	if !realGoogle.Redirect || realGoogle.AccessDenied || realGoogle.Destination != human.Destination || realGoogle.Classification == nil || !realGoogle.Classification.CrawlerVerified || realGoogle.Classification.CrawlerProvider != "google" {
+		t.Fatalf("expected verified Googlebot to receive consistent destination %q, got %+v", human.Destination, realGoogle)
+	}
+
+	realAdsBot := sendHTTP(futureKey, futureSecret, "198.51.100.5", "", "2001:4860:4801:2008::1", "AdsBot-Google (+http://www.google.com/adsbot.html)", "https://future.example.com/")
+	if !realAdsBot.Redirect || realAdsBot.AccessDenied || realAdsBot.Destination != "https://offer.example.com/future" {
+		t.Fatalf("expected verified AdsBot IPv6 permitted cleanly, got %+v", realAdsBot)
+	}
+
+	realFB := sendHTTP(existingKey, existingSecret, "198.51.100.5", "", "66.220.149.11", "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)", "https://existing.example.com/")
+	if !realFB.Redirect || realFB.AccessDenied || realFB.Destination != human.Destination || realFB.Classification == nil || !realFB.Classification.CrawlerVerified || realFB.Classification.CrawlerProvider != "facebook" {
+		t.Fatalf("expected verified Facebook crawler to receive consistent destination %q, got %+v", human.Destination, realFB)
+	}
+
+	// 5. Verified crawlers MUST still pass all remaining access & security checks (e.g. policy rule & IP blocklist).
+	// 5a. Security policy denying /admin-only for any visitor applies to verified Googlebot too.
+	_, err = svc.SaveSecurityRule(ctx, admin.ID, nil, app.SecurityRuleRecord{
+		CampaignID:    &existingCamp.ID,
+		Name:          "Protect Restricted Dir",
+		Action:        "deny",
+		LogicOperator: "AND",
+		Priority:      5,
+		Enabled:       true,
+		DenialReason:  "Restricted path policy",
+		Conditions: secpolicy.ConditionGroup{
+			Operator:   "AND",
+			Conditions: []secpolicy.Condition{{Field: "request_path", Operator: "prefix", Value: "/restricted"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("save security rule: %v", err)
+	}
+	deniedCrawlerPolicy := sendHTTP(existingKey, existingSecret, "198.51.100.5", "", "66.249.66.1", "Googlebot/2.1", "https://existing.example.com/restricted/secret.php")
+	if deniedCrawlerPolicy.Redirect || !deniedCrawlerPolicy.AccessDenied || deniedCrawlerPolicy.Reason != "policy_denied" {
+		t.Fatalf("expected verified crawler to still be checked against security policies, got %+v", deniedCrawlerPolicy)
+	}
+
+	// 5b. Global IP blocklist applies even to verified crawler IP.
+	if _, err := svc.ImportIPList(ctx, admin.ID, "block", "66.220.149.11"); err != nil {
+		t.Fatalf("block verified ip: %v", err)
+	}
+	blockedCrawler := sendHTTP(existingKey, existingSecret, "198.51.100.5", "", "66.220.149.11", "facebookexternalhit/1.1", "https://existing.example.com/")
+	if blockedCrawler.Redirect || !blockedCrawler.AccessDenied || blockedCrawler.Reason != "blocked" {
+		t.Fatalf("expected verified crawler in IP blocklist to still be blocked, got %+v", blockedCrawler)
+	}
+
+	// 6. Verify admin SecurityEvents recorded crawler_provider & crawler_verified.
+	evList, err := svc.SecurityEvents(ctx, &existingCamp.ID, false, app.Page{Limit: 20})
+	if err != nil || len(evList) < 4 {
+		t.Fatalf("expected recorded security events, got %d (%v)", len(evList), err)
 	}
 }

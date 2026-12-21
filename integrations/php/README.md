@@ -10,10 +10,10 @@ atm_monitor(getenv('ATM_API_BASE') ?: 'https://your-platform.example.com', 'ck_.
 
 ## Behavior
 
-- Sends an HMAC-SHA256 signed request to `/api/v1/integrations/events` including the canonical request path and proxy indicator headers.
-- Classifies country (via local GeoIP), IPv4/IPv6 protocol, 10 device types, generic bots, proxies, empty user agents, and configurable suspicious user-agent rules.
-- When an active security rule, IP blocklist, or rate limit denies access, returns HTTP `403 Forbidden` with an explicit Access Denied page displaying the denial reason, matched security rule, Incident Reference ID, and a link to submit a false-positive support ticket.
-- Otherwise redirects eligible visitors uniformly (`302 Found`) without any advertising-review evasion or crawler-specific content concealment.
+- Sends an HMAC-SHA256 signed request to `/api/v1/integrations/events` including the verified `visitor_ip` (resolved right-to-left only when `REMOTE_ADDR` is a trusted reverse proxy), canonical request path, and proxy indicator headers.
+- Enforces default global bot protection (HTTP `403` for automated bots while exempting genuine Google and Facebook crawlers verified by IP ownership in the backend) and all configured security policies uniformly.
+- When global bot protection, an active security rule, IP blocklist, or rate limit denies access, returns HTTP `403 Forbidden` with an explicit Access Denied page displaying the denial reason, matched security rule, Incident Reference ID, and a link to submit a false-positive support ticket.
+- Otherwise redirects all permitted visitors uniformly (`302 Found`) with identical destination behavior and zero advertising-review evasion or crawler-specific content concealment.
 - Fails open without errors if the campaign is paused, the subscription expires, the API is unreachable, or the request times out (`2.0s` default timeout).
 
 ## Consistent Enforcement on Protected Subdirectories

@@ -11,6 +11,8 @@ const FIELD_OPTIONS = [
   { value: 'ip_version', label: 'IP version (ipv4 / ipv6)' },
   { value: 'ip_cidr', label: 'IP or CIDR range' },
   { value: 'is_bot', label: 'Bot detected (true / false)' },
+  { value: 'crawler_verified', label: 'Verified Google/Facebook crawler (true / false)' },
+  { value: 'crawler_provider', label: 'Crawler provider (google / facebook)' },
   { value: 'is_proxy', label: 'Proxy detected (true / false)' },
   { value: 'is_empty_ua', label: 'Empty User-Agent (true / false)' },
   { value: 'is_suspicious_ua', label: 'Suspicious UA rule matched (true / false)' },
@@ -46,10 +48,13 @@ export interface RuleFormPayload {
 function defaultValueForField(field: string): { operator: string; value: string } {
   switch (field) {
     case 'is_bot':
+    case 'crawler_verified':
     case 'is_proxy':
     case 'is_empty_ua':
     case 'is_suspicious_ua':
       return { operator: 'eq', value: 'true' }
+    case 'crawler_provider':
+      return { operator: 'eq', value: 'google' }
     case 'ip_cidr':
       return { operator: 'cidr_match', value: '203.0.113.0/24' }
     case 'request_path':

@@ -463,7 +463,7 @@ func (s *Service) DeleteIP(ctx context.Context, actor, id uuid.UUID, listType st
 
 var settingKeys = map[string]bool{
 	"app_name": true, "maintenance_mode": true, "retention_days": true, "invoice_ttl_minutes": true,
-	"login_rate_limit": true, "integration_rate_limit": true, "support_email": true,
+	"login_rate_limit": true, "integration_rate_limit": true, "support_email": true, "bot_protection_enabled": true,
 }
 
 // Settings returns the editable application settings.

@@ -360,6 +360,11 @@ export default function AdminSecurityPage() {
                           <span className="rounded bg-elevated px-1.5 py-0.5 text-[10px]">{ev.device}</span>
                           <span className="rounded bg-elevated px-1.5 py-0.5 uppercase font-mono text-[10px]">{ev.ip_version}</span>
                           {ev.is_bot && <span className="rounded bg-warning/15 text-warning px-1.5 py-0.5 text-[10px]">Bot</span>}
+                          {ev.crawler_verified && (
+                            <span className="rounded bg-success/15 text-success px-1.5 py-0.5 text-[10px] capitalize">
+                              Verified {ev.crawler_provider || 'Crawler'}
+                            </span>
+                          )}
                           {ev.is_proxy && <span className="rounded bg-warning/15 text-warning px-1.5 py-0.5 text-[10px]">Proxy</span>}
                           {ev.is_empty_ua && <span className="rounded bg-destructive/15 text-destructive px-1.5 py-0.5 text-[10px]">Empty UA</span>}
                           {ev.is_suspicious_ua && <span className="rounded bg-destructive/15 text-destructive px-1.5 py-0.5 text-[10px]">Suspicious UA</span>}

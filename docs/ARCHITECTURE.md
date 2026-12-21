@@ -109,6 +109,7 @@ Use compatible stable dependency versions and commit dependency lockfiles.
     │   │   ├── payments/
     │   │   ├── blockchain/
     │   │   ├── classifier/
+    │   │   ├── crawlers/
     │   │   ├── geoip/
     │   │   ├── secpolicy/
     │   │   ├── wallets/
@@ -455,7 +456,8 @@ Provide .env.example containing placeholders for:
 - WALLET_PROVIDER
 - TREASURY_ADDRESS
 
-Validate configuration at startup.
+- Validate configuration at startup.
+- Configure `TRUSTED_PROXY`, optional `TRUSTED_PROXY_CIDRS`, and optional `CRAWLER_FCRDNS` cleanly so proxy headers are never accepted from untrusted peers.
 
 Never commit real secrets.
 

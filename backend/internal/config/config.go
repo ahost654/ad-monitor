@@ -38,11 +38,13 @@ type Config struct {
 	TronAPIURL       string
 	TronAPIKey       string
 	USDTContract     string
-	CORSOrigins      []string
-	TrustedProxy     bool
-	CookieSecure     bool
-	MigrationsDir    string
-	GeoIPDBPath      string
+	CORSOrigins       []string
+	TrustedProxy      bool
+	TrustedProxyCIDRs []string
+	CookieSecure      bool
+	MigrationsDir     string
+	GeoIPDBPath       string
+	CrawlerFCrDNS     bool
 }
 
 // Load reads environment variables and an optional .env file without overriding
@@ -69,6 +71,7 @@ func Load() (Config, error) {
 		USDTContract:    getenv("USDT_CONTRACT", "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"),
 		MigrationsDir:   os.Getenv("MIGRATIONS_DIR"),
 		GeoIPDBPath:     os.Getenv("GEOIP_DB_PATH"),
+		CrawlerFCrDNS:   strings.EqualFold(os.Getenv("CRAWLER_FCRDNS"), "true"),
 	}
 	port, err := strconv.Atoi(getenv("SMTP_PORT", "1025"))
 	if err != nil {
@@ -81,6 +84,12 @@ func Load() (Config, error) {
 	}
 	cfg.Confirmations = conf
 	cfg.TrustedProxy = strings.EqualFold(os.Getenv("TRUSTED_PROXY"), "true")
+	for _, entry := range strings.Split(os.Getenv("TRUSTED_PROXY_CIDRS"), ",") {
+		entry = strings.TrimSpace(entry)
+		if entry != "" {
+			cfg.TrustedProxyCIDRs = append(cfg.TrustedProxyCIDRs, entry)
+		}
+	}
 	rawKey := os.Getenv("ENCRYPTION_KEY")
 	key, err := base64.StdEncoding.DecodeString(rawKey)
 	if err != nil || len(key) != 32 {

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -23,17 +22,22 @@ import (
 
 // Handler serves the versioned API.
 type Handler struct {
-	svc *app.Service
-	cfg config.Config
-	log *slog.Logger
+	svc            *app.Service
+	cfg            config.Config
+	log            *slog.Logger
+	trustedProxies []netip.Prefix
 }
 
 // New builds the HTTP router.
 func New(svc *app.Service, cfg config.Config, log *slog.Logger) http.Handler {
-	h := &Handler{svc: svc, cfg: cfg, log: log}
+	h := &Handler{
+		svc:            svc,
+		cfg:            cfg,
+		log:            log,
+		trustedProxies: netpolicy.ParseTrustedProxies(cfg.TrustedProxyCIDRs),
+	}
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
 	r.Use(h.securityHeaders)
 	r.Use(h.cors)
@@ -1280,19 +1284,10 @@ func announcementFrom(r *http.Request) (app.Announcement, error) {
 	return body, nil
 }
 
-func clientIP(r *http.Request, trusted bool) string {
-	remote := r.RemoteAddr
-	host, _, err := net.SplitHostPort(remote)
-	if err != nil {
-		host = remote
+func clientIP(r *http.Request, trusted bool, trustedProxies ...[]netip.Prefix) string {
+	var proxies []netip.Prefix
+	if len(trustedProxies) > 0 {
+		proxies = trustedProxies[0]
 	}
-	if trusted {
-		if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
-			return netpolicy.ClientIP(remote, forwarded, true)
-		}
-	}
-	if addr, err := netip.ParseAddr(host); err == nil {
-		return addr.String()
-	}
-	return host
+	return netpolicy.ResolveClientIP(r.RemoteAddr, r.Header, trusted, proxies)
 }

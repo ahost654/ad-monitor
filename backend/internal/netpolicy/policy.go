@@ -3,6 +3,7 @@ package netpolicy
 import (
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -172,19 +173,140 @@ func NormalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
-// ClientIP returns the remote address, or the first forwarded address when a
-// trusted reverse proxy is configured.
-func ClientIP(remoteAddr, forwarded string, trusted bool) string {
-	host := remoteAddr
+// NormalizeIP parses an IP or host:port / [ipv6]:port string, unmaps IPv4-mapped
+// IPv6 addresses, and returns the canonical IP string (or "" if invalid).
+func NormalizeIP(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if addr, err := netip.ParseAddr(s); err == nil {
+		return addr.Unmap().String()
+	}
+	if host, _, err := net.SplitHostPort(s); err == nil {
+		if addr, err := netip.ParseAddr(strings.TrimSpace(host)); err == nil {
+			return addr.Unmap().String()
+		}
+	}
+	return ""
+}
+
+// DefaultTrustedProxies returns loopback, private, link-local, and ULA CIDRs used by reverse proxies.
+func DefaultTrustedProxies() []netip.Prefix {
+	raw := []string{
+		"127.0.0.0/8",
+		"10.0.0.0/8",
+		"172.16.0.0/12",
+		"192.168.0.0/16",
+		"169.254.0.0/16",
+		"::1/128",
+		"fc00::/7",
+		"fe80::/10",
+	}
+	out := make([]netip.Prefix, 0, len(raw))
+	for _, entry := range raw {
+		if p, err := netip.ParsePrefix(entry); err == nil {
+			out = append(out, p.Masked())
+		}
+	}
+	return out
+}
+
+// ParseTrustedProxies converts configured proxy CIDR strings into prefixes, falling back
+// to DefaultTrustedProxies when empty.
+func ParseTrustedProxies(entries []string) []netip.Prefix {
+	var out []netip.Prefix
+	for _, raw := range entries {
+		if p, err := ParseListEntry(raw); err == nil {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		return DefaultTrustedProxies()
+	}
+	return out
+}
+
+// ResolveClientIP extracts the visitor IP safely from remoteAddr and proxy headers.
+// Forwarding headers are honored ONLY when trusted is true AND the direct peer is within trustedProxies.
+// X-Forwarded-For is walked right-to-left to defeat client header spoofing.
+func ResolveClientIP(remoteAddr string, headers http.Header, trusted bool, trustedProxies []netip.Prefix) string {
+	peerHost := remoteAddr
 	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
-		host = h
+		peerHost = h
 	}
-	if !trusted || forwarded == "" {
-		return host
+	peerNorm := NormalizeIP(remoteAddr)
+	if peerNorm == "" {
+		peerNorm = peerHost
 	}
-	first := strings.TrimSpace(strings.Split(forwarded, ",")[0])
-	if addr, err := netip.ParseAddr(first); err == nil {
-		return addr.String()
+	if !trusted || headers == nil {
+		return peerNorm
 	}
-	return host
+	peerAddr, err := netip.ParseAddr(peerNorm)
+	if err != nil {
+		return peerNorm
+	}
+	proxies := trustedProxies
+	if len(proxies) == 0 {
+		proxies = DefaultTrustedProxies()
+	}
+	if !Match(proxies, peerAddr) {
+		// Peer is not an authorized reverse proxy; reject forwarding headers.
+		return peerNorm
+	}
+
+	if xff := headers.Get("X-Forwarded-For"); xff != "" {
+		var hops []netip.Addr
+		for _, part := range strings.Split(xff, ",") {
+			if norm := NormalizeIP(part); norm != "" {
+				if addr, err := netip.ParseAddr(norm); err == nil {
+					hops = append(hops, addr.Unmap())
+				}
+			}
+		}
+		if len(hops) > 0 {
+			for i := len(hops) - 1; i >= 0; i-- {
+				if !Match(proxies, hops[i]) {
+					return hops[i].String()
+				}
+			}
+			return hops[0].String()
+		}
+	}
+
+	for _, hdr := range []string{"CF-Connecting-IP", "True-Client-IP", "X-Real-IP"} {
+		if norm := NormalizeIP(headers.Get(hdr)); norm != "" {
+			return norm
+		}
+	}
+
+	if fwd := headers.Get("Forwarded"); fwd != "" {
+		parts := strings.Split(fwd, ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			for _, kv := range strings.Split(parts[i], ";") {
+				k, v, ok := strings.Cut(strings.TrimSpace(kv), "=")
+				if ok && strings.EqualFold(strings.TrimSpace(k), "for") {
+					cleaned := strings.Trim(strings.TrimSpace(v), `"`)
+					if norm := NormalizeIP(cleaned); norm != "" {
+						if addr, err := netip.ParseAddr(norm); err == nil && !Match(proxies, addr) {
+							return norm
+						}
+					}
+				}
+			}
+		}
+	}
+
+	return peerNorm
+}
+
+// ClientIP returns the remote address, or the right-most untrusted forwarded address
+// when remoteAddr is a trusted reverse proxy and trusted is true.
+func ClientIP(remoteAddr, forwarded string, trusted bool) string {
+	var hdrs http.Header
+	if forwarded != "" {
+		hdrs = http.Header{}
+		hdrs.Set("X-Forwarded-For", forwarded)
+	}
+	return ResolveClientIP(remoteAddr, hdrs, trusted, nil)
 }

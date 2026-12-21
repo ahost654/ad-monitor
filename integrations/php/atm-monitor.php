@@ -55,6 +55,7 @@ if (!function_exists('atm_monitor')) {
         $requestPath = $options['request_path'] ?? atm_current_request_path($pageUrl);
         $userAgent = $options['user_agent'] ?? (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
         $country = $options['country'] ?? atm_detect_country();
+        $visitorIp = atm_detect_visitor_ip($options);
         $proxyHeaders = $options['headers'] ?? atm_collect_proxy_headers();
 
         $bodyData = [
@@ -63,6 +64,7 @@ if (!function_exists('atm_monitor')) {
             'request_path' => $requestPath,
             'user_agent' => substr($userAgent, 0, 512),
             'country' => $country,
+            'visitor_ip' => $visitorIp,
         ];
         if (is_array($proxyHeaders) && !empty($proxyHeaders)) {
             $bodyData['headers'] = $proxyHeaders;
@@ -116,6 +118,7 @@ if (!function_exists('atm_monitor')) {
             return [
                 'redirect' => false,
                 'access_denied' => true,
+                'http_status' => 403,
                 'destination' => '',
                 'reason' => $reason,
                 'denial_reason' => $denialReason,
@@ -175,6 +178,171 @@ if (!function_exists('atm_current_request_path')) {
         }
         $parsed = parse_url($uri, PHP_URL_PATH);
         return is_string($parsed) && $parsed !== '' ? $parsed : '/';
+    }
+}
+
+if (!function_exists('atm_normalize_ip')) {
+    function atm_normalize_ip(string $raw): string
+    {
+        $val = trim($raw);
+        if ($val === '') {
+            return '';
+        }
+        if ($val[0] === '[' && strpos($val, ']') !== false) {
+            $end = strpos($val, ']');
+            if ($end !== false) {
+                $val = substr($val, 1, $end - 1);
+            }
+        } elseif (substr_count($val, ':') === 1 && strpos($val, '.') !== false) {
+            [$host] = explode(':', $val, 2);
+            $val = $host;
+        }
+        $packed = @inet_pton($val);
+        if ($packed === false) {
+            return '';
+        }
+        // Unmap IPv4-mapped IPv6 (::ffff:a.b.c.d) to canonical IPv4 string.
+        if (strlen($packed) === 16 && substr($packed, 0, 12) === str_repeat("\x00", 10) . "\xff\xff") {
+            $v4 = @inet_ntop(substr($packed, 12, 4));
+            return is_string($v4) ? $v4 : '';
+        }
+        $norm = @inet_ntop($packed);
+        return is_string($norm) ? $norm : '';
+    }
+}
+
+if (!function_exists('atm_ip_in_cidr')) {
+    function atm_ip_in_cidr(string $ip, string $cidr): bool
+    {
+        $cidr = trim($cidr);
+        if ($cidr === '') {
+            return false;
+        }
+        if (strpos($cidr, '/') === false) {
+            return atm_normalize_ip($ip) !== '' && atm_normalize_ip($ip) === atm_normalize_ip($cidr);
+        }
+        [$subnet, $bitsStr] = explode('/', $cidr, 2);
+        if (!ctype_digit($bitsStr)) {
+            return false;
+        }
+        $ipBin = @inet_pton(atm_normalize_ip($ip));
+        $netBin = @inet_pton(atm_normalize_ip($subnet));
+        if ($ipBin === false || $netBin === false || strlen($ipBin) !== strlen($netBin)) {
+            return false;
+        }
+        $maxBits = strlen($ipBin) * 8;
+        $bits = (int) $bitsStr;
+        if ($bits < 0 || $bits > $maxBits) {
+            return false;
+        }
+        $fullBytes = intdiv($bits, 8);
+        $remBits = $bits % 8;
+        if ($fullBytes > 0 && substr($ipBin, 0, $fullBytes) !== substr($netBin, 0, $fullBytes)) {
+            return false;
+        }
+        if ($remBits > 0) {
+            $mask = (0xff << (8 - $remBits)) & 0xff;
+            if ((ord($ipBin[$fullBytes]) & $mask) !== (ord($netBin[$fullBytes]) & $mask)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+if (!function_exists('atm_ip_in_cidrs')) {
+    /**
+     * @param list<string> $cidrs
+     */
+    function atm_ip_in_cidrs(string $ip, array $cidrs): bool
+    {
+        foreach ($cidrs as $cidr) {
+            if (is_string($cidr) && atm_ip_in_cidr($ip, $cidr)) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+if (!function_exists('atm_detect_visitor_ip')) {
+    /**
+     * Resolves the real visitor IP safely. Forwarding headers are only inspected when
+     * REMOTE_ADDR belongs to a trusted proxy CIDR (defaults to local/private reverse proxies).
+     */
+    function atm_detect_visitor_ip(array $options = []): string
+    {
+        if (!empty($options['visitor_ip']) && is_string($options['visitor_ip'])) {
+            $explicit = atm_normalize_ip($options['visitor_ip']);
+            if ($explicit !== '') {
+                return $explicit;
+            }
+        }
+
+        $remoteAddr = atm_normalize_ip((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+        $defaultTrusted = [
+            '127.0.0.0/8',
+            '10.0.0.0/8',
+            '172.16.0.0/12',
+            '192.168.0.0/16',
+            '169.254.0.0/16',
+            '::1/128',
+            'fc00::/7',
+            'fe80::/10',
+        ];
+        $trustedCidrs = $defaultTrusted;
+        if (!empty($options['trusted_proxies']) && is_array($options['trusted_proxies'])) {
+            $trustedCidrs = array_values(array_filter($options['trusted_proxies'], 'is_string'));
+        }
+
+        $trustHeaders = !empty($options['trust_proxy_headers'])
+            || ($remoteAddr !== '' && atm_ip_in_cidrs($remoteAddr, $trustedCidrs));
+
+        if (!$trustHeaders) {
+            return $remoteAddr;
+        }
+
+        if (!empty($_SERVER['HTTP_X_FORWARDED_FOR']) && is_string($_SERVER['HTTP_X_FORWARDED_FOR'])) {
+            $parts = explode(',', $_SERVER['HTTP_X_FORWARDED_FOR']);
+            $hops = [];
+            foreach ($parts as $part) {
+                $norm = atm_normalize_ip($part);
+                if ($norm !== '') {
+                    $hops[] = $norm;
+                }
+            }
+            if (!empty($hops)) {
+                for ($i = count($hops) - 1; $i >= 0; $i--) {
+                    if (!atm_ip_in_cidrs($hops[$i], $trustedCidrs)) {
+                        return $hops[$i];
+                    }
+                }
+                return $hops[0];
+            }
+        }
+
+        foreach (['HTTP_CF_CONNECTING_IP', 'HTTP_TRUE_CLIENT_IP', 'HTTP_X_REAL_IP'] as $key) {
+            if (!empty($_SERVER[$key]) && is_string($_SERVER[$key])) {
+                $norm = atm_normalize_ip($_SERVER[$key]);
+                if ($norm !== '') {
+                    return $norm;
+                }
+            }
+        }
+
+        if (!empty($_SERVER['HTTP_FORWARDED']) && is_string($_SERVER['HTTP_FORWARDED'])) {
+            $entries = explode(',', $_SERVER['HTTP_FORWARDED']);
+            for ($i = count($entries) - 1; $i >= 0; $i--) {
+                if (preg_match('/for=("?)([^";,\s]+)\1/i', $entries[$i], $m)) {
+                    $norm = atm_normalize_ip($m[2]);
+                    if ($norm !== '' && !atm_ip_in_cidrs($norm, $trustedCidrs)) {
+                        return $norm;
+                    }
+                }
+            }
+        }
+
+        return $remoteAddr;
     }
 }
 

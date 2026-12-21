@@ -2,10 +2,10 @@
 
 ## 1. Status Summary
 
-**Phase 14 development and unit/build validation are complete.**
-**Database integration tests and Dockerized PHP CLI execution require running Docker Desktop (PostgreSQL/Redis/PHP containers) on the host**, and **production deployment readiness requires operator-supplied external credentials and VPS infrastructure** (Section 7).
+**Phase 15 development and unit/build validation are complete.**
+**Database integration tests and Dockerized PHP CLI execution require running Docker Desktop (PostgreSQL/Redis/PHP containers) on the host**, and **production deployment readiness requires operator-supplied external credentials and VPS infrastructure** (Section 5).
 
-All Phase 0–14 features are implemented across the Go backend, PostgreSQL schema, PHP integration, React/Vite frontend, and documentation, with zero advertising-review evasion or crawler-specific content concealment.
+All Phase 0–15 features are implemented across the Go backend, PostgreSQL schema, PHP integration, React/Vite frontend, and documentation, with default global bot protection, IP-verified Google/Facebook crawler exemptions, and zero advertising-review evasion or crawler-specific content concealment.
 
 ---
 
@@ -25,6 +25,13 @@ All Phase 0–14 features are implemented across the Go backend, PostgreSQL sche
 - **Configurable AND/OR Security Policy Engine (`internal/secpolicy`, `internal/app/security.go`, `internal/app/ingest.go`)**:
   - Validates and evaluates priority-ordered `allow`/`deny` policy rules with nested `AND`/`OR` condition groups across `device`, `browser`, `country`, `ip_version`, `ip_cidr`, `is_bot`, `is_proxy`, `is_empty_ua`, `is_suspicious_ua`, `user_agent`, and `request_path`.
   - Records matched rules (`matched_rule_id`, `matched_rule_name`), `denial_reason`, `incident_id`, and non-PII traffic classification fields into `traffic_events` (migration `00003_traffic_security.sql`), storing only daily salted `ip_hash`.
+- **Global Bot Protection & Verified Crawler Exemptions (`internal/crawlers`, `00004_global_bot_protection.sql`, `internal/app/ingest.go`)**:
+  - Enables `bot_protection_enabled = true` globally across all existing and future campaigns, blocking detected bots by default with HTTP `403` (`reason = "bot_blocked"`, `MatchedRuleName = "Global Bot Protection"`).
+  - Exempts genuine Google (`Googlebot`, `AdsBot-Google`, `Mediapartners-Google`, etc.) and Facebook/Meta (`facebookexternalhit`, `Facebot`, `meta-externalagent`, `meta-externalfetcher`) crawlers strictly via verified IP ownership (`95` Google + `35` Meta AS32934 collapsed official CIDRs in `crawlers/data/crawlers.csv` maintained by `scripts/update-crawlers.sh`, plus optional FCrDNS `CRAWLER_FCRDNS`). Spoofed and cross-provider crawler claims are blocked.
+  - Verified crawlers still pass all remaining IP blocklist, security-policy, rate-limit, and subscription checks, and every permitted visitor receives consistent destination/fallback content.
+- **Anti-Spoofing Visitor IP & Trusted-Proxy Handling (`internal/netpolicy`, `internal/httpapi/server.go`, `integrations/php/atm-monitor.php`)**:
+  - Removed unconditional `chi/middleware.RealIP`, replaced with `netpolicy.ResolveClientIP` (`TRUSTED_PROXY`, `TRUSTED_PROXY_CIDRS`) honoring forwarding headers strictly from authorized proxy peers using right-to-left `X-Forwarded-For` traversal.
+  - `atm-monitor.php` extracts `visitor_ip` safely via `atm_detect_visitor_ip()` and signs it inside the HMAC request payload without changing the 3-line customer installation snippet.
 - **Transparent Denial & False-Positive Support Tickets (`internal/app/security.go`, `internal/httpapi/security.go`)**:
   - Public/customer `POST /api/v1/support/tickets` with rate limiting and optional `incident_id` linking, `GET /api/v1/support/tickets`, plus admin `GET /api/v1/admin/support/tickets` and `PATCH /api/v1/admin/support/tickets/{id}`.
   - Campaign & Admin rule/UA-rule/security-event APIs and proxy CIDR bulk import (`POST /api/v1/admin/abuse/import` with `"proxy"`).
@@ -56,9 +63,10 @@ All Phase 0–14 features are implemented across the Go backend, PostgreSQL sche
 
 | Check | Command | Outcome | Notes / Exact Scope |
 |---|---|---|---|
+| Crawler IP DB generation | `./scripts/update-crawlers.sh` | Passed | Built `130` collapsed ranges (`95` Google + `35` Meta AS32934) |
 | GeoIP DB generation | `./scripts/update-geoip.sh` | Passed | Built `250,618` RIR IPv4+IPv6 ranges (`861,473` bytes `.csv.gz`) |
 | Go static analysis | `cd backend && go vet ./...` | Passed | 0 issues across all packages |
-| Go unit tests | `cd backend && go test -v -count=1 ./...` | Passed (unit) / Skipped (DB integration) | All unit packages passed (`app` SMTP tests x2, `billing` x3, `classifier` x3, `config` x3, `geoip` x2, `httpapi` x3, `money` x2, `netpolicy` x4, `payments` x10, `secpolicy` x2, `secret` x2). All 6 `TestIntegration*` tests compiled and skipped cleanly because local Docker Desktop / PostgreSQL `127.0.0.1:5432` was stopped (`connection refused`). |
+| Go unit tests | `cd backend && go test -v -count=1 ./...` | Passed (unit) / Skipped (DB integration) | All unit packages passed (`app` bot protection + SMTP tests x3, `billing` x3, `classifier` x3, `config` x3, `crawlers` x2, `geoip` x2, `httpapi` x3, `money` x2, `netpolicy` x5, `payments` x10, `secpolicy` x2, `secret` x2). All 7 `TestIntegration*` tests compiled cleanly and skipped because local Docker Desktop / PostgreSQL `127.0.0.1:5432` was stopped (`connection refused`). |
 | Go binary builds | `cd backend && go build ./cmd/api ./cmd/worker ./cmd/admin` | Passed | Built `api`, `worker`, and `admin` cleanly |
 | Frontend TypeScript check | `cd frontend && npm run typecheck` (`tsc -b`) | Passed | 0 errors |
 | Frontend linter | `cd frontend && npm run lint` (`oxlint`) | Passed | 0 warnings, 0 errors across 70 files |

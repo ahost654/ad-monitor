@@ -15,6 +15,7 @@ import (
 
 	"adtrafficmonitor/internal/billing"
 	"adtrafficmonitor/internal/classifier"
+	"adtrafficmonitor/internal/netpolicy"
 	"adtrafficmonitor/internal/secpolicy"
 	"adtrafficmonitor/internal/secret"
 )
@@ -40,11 +41,12 @@ type ingestBody struct {
 	RequestPath string            `json:"request_path"`
 	UserAgent   string            `json:"user_agent"`
 	Country     string            `json:"country"`
+	VisitorIP   string            `json:"visitor_ip"`
 	Headers     map[string]string `json:"headers,omitempty"`
 }
 
-// IngestEvent authenticates a customer integration, classifies traffic, evaluates
-// security policies uniformly, and returns a transparent decision.
+// IngestEvent authenticates a customer integration, classifies traffic, verifies claimed crawlers,
+// enforces global bot protection and configured security policies uniformly, and returns a transparent decision.
 func (s *Service) IngestEvent(ctx context.Context, key, timestamp, signature string, body []byte, ip string) (Decision, error) {
 	unix, err := strconv.ParseInt(timestamp, 10, 64)
 	if err != nil || math.Abs(float64(time.Now().Unix()-unix)) > 300 {
@@ -93,6 +95,13 @@ func (s *Service) IngestEvent(ctx context.Context, key, timestamp, signature str
 		}
 	}
 
+	effectiveIP := ip
+	if normVisitor := netpolicy.NormalizeIP(payload.VisitorIP); normVisitor != "" {
+		effectiveIP = normVisitor
+	} else if normTransport := netpolicy.NormalizeIP(ip); normTransport != "" {
+		effectiveIP = normTransport
+	}
+
 	var geoFn func(netip.Addr) string
 	if s.geoLookup != nil {
 		geoFn = s.geoLookup.Country
@@ -100,7 +109,7 @@ func (s *Service) IngestEvent(ctx context.Context, key, timestamp, signature str
 	proxyRanges := s.proxyPrefixes(ctx)
 	uaRules := s.activeSuspiciousUARules(ctx)
 	cls := classifier.Classify(
-		ip,
+		effectiveIP,
 		payload.UserAgent,
 		payload.Country,
 		geoFn,
@@ -111,6 +120,14 @@ func (s *Service) IngestEvent(ctx context.Context, key, timestamp, signature str
 		payload.RequestPath,
 	)
 
+	var parsedAddr netip.Addr
+	if cls.NormalizedIP != "" {
+		parsedAddr, _ = netip.ParseAddr(cls.NormalizedIP)
+	}
+	if s.crawlerVerifier != nil {
+		cls.CrawlerProvider, cls.CrawlerVerified = s.crawlerVerifier.Verify(ctx, payload.UserAgent, parsedAddr)
+	}
+
 	var subStatus string
 	var subExpires time.Time
 	hasSub := s.pool.QueryRow(ctx, `
@@ -119,39 +136,20 @@ func (s *Service) IngestEvent(ctx context.Context, key, timestamp, signature str
 		ORDER BY created_at DESC LIMIT 1`, userID).Scan(&subStatus, &subExpires) == nil
 
 	allowedByIP, blockedByIP := s.checkIPLists(ctx, cls.NormalizedIP)
-	redirect, reason := billing.DecideAccess(userStatus, campaignStatus, subStatus, subExpires, hasSub, blockedByIP, time.Now().UTC())
-
-	var matchedRuleID *uuid.UUID
-	var matchedRuleIDStr, matchedRuleName, denialReason string
-	var accessDenied bool
-
-	// Security policies evaluate consistently on active subscriptions/campaigns unless explicitly
-	// bypassed by the global IP allowlist (IP blocklist already sets blockedByIP=true).
-	if reason == "blocked" {
-		accessDenied = true
-		denialReason = "Visitor IP matched global blocklist"
-		matchedRuleName = "Global IP Blocklist"
-	} else if redirect && !allowedByIP {
-		var parsedAddr netip.Addr
-		if cls.NormalizedIP != "" {
-			parsedAddr, _ = netip.ParseAddr(cls.NormalizedIP)
-		}
-		rules := s.activeSecurityRules(ctx, campaignID)
-		eval := secpolicy.Evaluate(rules, cls, payload.UserAgent, parsedAddr)
-		if eval.Matched {
-			if rid, err := uuid.Parse(eval.RuleID); err == nil {
-				matchedRuleID = &rid
-			}
-			matchedRuleIDStr = eval.RuleID
-			matchedRuleName = eval.RuleName
-			if eval.Action == "deny" {
-				redirect = false
-				accessDenied = true
-				reason = "policy_denied"
-				denialReason = eval.DenialReason
-			}
-		}
-	}
+	botProtection := s.settingBoolDefault(ctx, "bot_protection_enabled", true)
+	rules := s.activeSecurityRules(ctx, campaignID)
+	outcome := evaluateTrafficAccess(
+		userStatus, campaignStatus, subStatus, subExpires, hasSub,
+		allowedByIP, blockedByIP, botProtection,
+		rules, cls, payload.UserAgent, parsedAddr, time.Now().UTC(),
+	)
+	redirect := outcome.Redirect
+	reason := outcome.Reason
+	accessDenied := outcome.AccessDenied
+	denialReason := outcome.DenialReason
+	matchedRuleID := outcome.MatchedRuleID
+	matchedRuleIDStr := outcome.MatchedRuleIDStr
+	matchedRuleName := outcome.MatchedRuleName
 
 	kind := "visit"
 	if accessDenied || reason == "blocked" || reason == "rate_limited" {
@@ -164,13 +162,13 @@ func (s *Service) IngestEvent(ctx context.Context, key, timestamp, signature str
 	_, _ = s.pool.Exec(ctx, `
 		INSERT INTO traffic_events (
 			incident_id, campaign_id, kind, country, device, browser, ip_hash,
-			ip_version, is_bot, is_proxy, is_empty_ua, is_suspicious_ua, request_path,
-			matched_rule_id, matched_rule_name, denial_reason
+			ip_version, is_bot, crawler_provider, crawler_verified, is_proxy, is_empty_ua,
+			is_suspicious_ua, request_path, matched_rule_id, matched_rule_name, denial_reason
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
 		incidentID, campaignID, kind, cls.Country, cls.Device, cls.Browser, s.ipHash(cls.NormalizedIP),
-		cls.IPVersion, cls.IsBot, cls.IsProxy, cls.IsEmptyUA, cls.IsSuspiciousUA, cls.RequestPath,
-		matchedRuleID, matchedRuleName, denialReason,
+		cls.IPVersion, cls.IsBot, cls.CrawlerProvider, cls.CrawlerVerified, cls.IsProxy, cls.IsEmptyUA,
+		cls.IsSuspiciousUA, cls.RequestPath, matchedRuleID, matchedRuleName, denialReason,
 	)
 
 	decision := Decision{
@@ -204,6 +202,77 @@ func (s *Service) checkIPLists(ctx context.Context, ip string) (allowed bool, bl
 	}
 	_ = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM ip_blocklist WHERE cidr >>= $1::inet)`, addr.String()).Scan(&blocked)
 	return false, blocked
+}
+
+type trafficAccessOutcome struct {
+	Redirect         bool
+	AccessDenied     bool
+	Reason           string
+	DenialReason     string
+	MatchedRuleID    *uuid.UUID
+	MatchedRuleIDStr string
+	MatchedRuleName  string
+}
+
+// evaluateTrafficAccess executes billing eligibility, IP blocklist, security policy rules,
+// and default global bot protection uniformly across visitors and verified crawlers.
+func evaluateTrafficAccess(
+	userStatus, campaignStatus, subStatus string,
+	subExpires time.Time,
+	hasSub, allowedByIP, blockedByIP, botProtectionEnabled bool,
+	rules []secpolicy.Rule,
+	cls classifier.Result,
+	rawUA string,
+	parsedAddr netip.Addr,
+	now time.Time,
+) trafficAccessOutcome {
+	redirect, reason := billing.DecideAccess(userStatus, campaignStatus, subStatus, subExpires, hasSub, blockedByIP, now)
+	out := trafficAccessOutcome{
+		Redirect: redirect,
+		Reason:   reason,
+	}
+	if reason == "blocked" {
+		out.AccessDenied = true
+		out.DenialReason = "Visitor IP matched global blocklist"
+		out.MatchedRuleName = "Global IP Blocklist"
+		return out
+	}
+	if !redirect || allowedByIP {
+		return out
+	}
+	eval := secpolicy.Evaluate(rules, cls, rawUA, parsedAddr)
+	if eval.Matched && eval.Action == "deny" {
+		if rid, err := uuid.Parse(eval.RuleID); err == nil {
+			out.MatchedRuleID = &rid
+		}
+		out.MatchedRuleIDStr = eval.RuleID
+		out.MatchedRuleName = eval.RuleName
+		out.Redirect = false
+		out.AccessDenied = true
+		out.Reason = "policy_denied"
+		out.DenialReason = eval.DenialReason
+		return out
+	}
+	if botProtectionEnabled && cls.IsBot && !cls.CrawlerVerified {
+		out.Redirect = false
+		out.AccessDenied = true
+		out.Reason = "bot_blocked"
+		out.MatchedRuleName = "Global Bot Protection"
+		if cls.CrawlerProvider != "" {
+			out.DenialReason = "Automated bot traffic blocked: claimed crawler IP could not be verified"
+		} else {
+			out.DenialReason = "Automated bot traffic is blocked by global bot protection"
+		}
+		return out
+	}
+	if eval.Matched && eval.Action == "allow" {
+		if rid, err := uuid.Parse(eval.RuleID); err == nil {
+			out.MatchedRuleID = &rid
+		}
+		out.MatchedRuleIDStr = eval.RuleID
+		out.MatchedRuleName = eval.RuleName
+	}
+	return out
 }
 
 // AggregateTraffic folds raw events into hourly, daily, and dimension stats.

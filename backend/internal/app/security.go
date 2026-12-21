@@ -96,6 +96,8 @@ type SecurityEventEntry struct {
 	Browser         string    `json:"browser"`
 	IPVersion       string    `json:"ip_version"`
 	IsBot           bool      `json:"is_bot"`
+	CrawlerProvider string    `json:"crawler_provider"`
+	CrawlerVerified bool      `json:"crawler_verified"`
 	IsProxy         bool      `json:"is_proxy"`
 	IsEmptyUA       bool      `json:"is_empty_ua"`
 	IsSuspiciousUA  bool      `json:"is_suspicious_ua"`
@@ -368,7 +370,8 @@ func (s *Service) SecurityEvents(ctx context.Context, campaignID *uuid.UUID, den
 	page = normalizePage(page)
 	query := `
 		SELECT te.id, te.incident_id, te.campaign_id, c.name, c.public_id, te.occurred_at, te.kind,
-		       te.country, te.device, te.browser, te.ip_version, te.is_bot, te.is_proxy, te.is_empty_ua,
+		       te.country, te.device, te.browser, te.ip_version, te.is_bot, te.crawler_provider, te.crawler_verified,
+		       te.is_proxy, te.is_empty_ua,
 		       te.is_suspicious_ua, te.request_path, te.matched_rule_id::text, te.matched_rule_name,
 		       te.denial_reason, te.ip_hash
 		FROM traffic_events te
@@ -387,7 +390,8 @@ func (s *Service) SecurityEvents(ctx context.Context, campaignID *uuid.UUID, den
 		var e SecurityEventEntry
 		if err := rows.Scan(
 			&e.ID, &e.IncidentID, &e.CampaignID, &e.CampaignName, &e.CampaignPublic, &e.OccurredAt, &e.Kind,
-			&e.Country, &e.Device, &e.Browser, &e.IPVersion, &e.IsBot, &e.IsProxy, &e.IsEmptyUA,
+			&e.Country, &e.Device, &e.Browser, &e.IPVersion, &e.IsBot, &e.CrawlerProvider, &e.CrawlerVerified,
+			&e.IsProxy, &e.IsEmptyUA,
 			&e.IsSuspiciousUA, &e.RequestPath, &e.MatchedRuleID, &e.MatchedRuleName,
 			&e.DenialReason, &e.IPHash,
 		); err != nil {

@@ -59,7 +59,7 @@ Session cookies (`atm_session` HttpOnly, `atm_csrf` readable) are issued on logi
 
 ## Website Integration
 
-- `POST /api/v1/integrations/events` — Authenticated via `X-ATM-Key`, `X-ATM-Timestamp` (±300s), `X-ATM-Signature` (HMAC-SHA256 hex of `timestamp + "." + raw_body`). Returns transparent routing & security decision `{"data":{"redirect":bool,"access_denied":bool,"destination":string,"reason":string,"denial_reason":string,"matched_rule_id":string,"matched_rule_name":string,"incident_id":string,"support_url":string,"classification":{...}}}`.
+- `POST /api/v1/integrations/events` — Authenticated via `X-ATM-Key`, `X-ATM-Timestamp` (±300s), `X-ATM-Signature` (HMAC-SHA256 hex of `timestamp + "." + raw_body`). Accepts `visitor_ip`, `page_url`, `request_path`, `user_agent`, `country`, and proxy `headers`. Returns transparent routing & security decision `{"data":{"redirect":bool,"access_denied":bool,"destination":string,"reason":string,"denial_reason":string,"matched_rule_id":string,"matched_rule_name":string,"incident_id":string,"support_url":string,"classification":{...,"crawler_provider":string,"crawler_verified":bool}}}`.
 
 ## Administration (`/api/v1/admin/*`)
 
@@ -76,6 +76,6 @@ Requires `role = 'administrator'` and, when `APP_ENV=production`, `totp_enabled 
 - `GET /admin/security/ua-rules`, `POST /admin/security/ua-rules`, `PATCH /admin/security/ua-rules/{id}`, `DELETE /admin/security/ua-rules/{id}` — Configurable suspicious User-Agent detection rules.
 - `GET /admin/security/events` — Privacy-safe traffic classification and access-denial logs.
 - `GET /admin/support/tickets`, `PATCH /admin/support/tickets/{id}` — Review and resolve false-positive support tickets.
-- `GET /admin/settings`, `PUT /admin/settings`.
+- `GET /admin/settings`, `PUT /admin/settings` — Platform settings including `bot_protection_enabled` (default `true`).
 - `GET /admin/announcements`, `POST /admin/announcements`, `PATCH /admin/announcements/{id}`.
 - `GET /admin/audit`, `GET /admin/health`, `GET /admin/jobs`.
